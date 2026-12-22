@@ -1,0 +1,14 @@
+name: Make music
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  music:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg python3-numpy python3-scipy
+          mkdir -p site2/music music && python3 music.py && mv site2/music/*.mp3 music/ && rm -rf site2
+          git config user.name github-actions && git config user.email actions@users.noreply.github.com
+          git add music && git commit -m "Render original music" && git pull --rebase && git push
