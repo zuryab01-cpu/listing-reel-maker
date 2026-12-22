@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Listing Reel Maker: free home tour videos from listing photos</title>
+<meta name="description" content="Turn a home's listing photos into a vertical walkthrough video with camera movement and music. Free, no sign-up, made on your own device.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23141414'/><path d='M12 9.5v13l11-6.5z' fill='%23d7f64a'/></svg>">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
+<script type="importmap">{"imports":{"mediabunny":"./vendor/mediabunny.min.mjs"}}</script>
+<style>
+:root{--ink:#141414;--mute:#63635f;--line:#dededa;--bg:#f2f2ef;--card:#fff;--lime:#d7f64a;--bad:#b3261e}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 15px/1.5 Manrope,system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+h1,h2,p{margin:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 24px;background:var(--card);border-bottom:1px solid var(--line)}
+.logo{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px}
+.logo svg{width:28px;height:28px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 18px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-weight:700;cursor:pointer;text-decoration:none}
+.btn:hover{border-color:var(--ink)}
+.btn.main{background:var(--ink);border-color:var(--ink);color:#fff}
+.btn.go{background:var(--lime);border-color:var(--lime);min-height:52px;font-size:16px;font-weight:800;width:100%}
+.btn.go:hover{border-color:var(--ink)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.sm{min-height:40px;padding:0 12px;font-size:14px}
+input[type=text],input[type=password],input[type=tel],select{width:100%;height:44px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:16px}
+label{display:block;font-weight:700;font-size:13px}
+label>input,label>select{margin-top:5px;font-weight:500}
+.mute{color:var(--mute)}.small{font-size:13px}
+.err{color:var(--bad);font-weight:600}
+/* start */
+#start{max-width:760px;margin:0 auto;padding:7vh 20px 40px}
+#start h1{font-size:clamp(32px,5.4vw,50px);line-height:1.06;letter-spacing:-.03em;font-weight:800;margin-bottom:14px;text-wrap:balance}
+#start>p{font-size:17px;color:var(--mute);max-width:56ch;margin-bottom:28px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:22px}
+#addr{display:grid;grid-template-columns:1fr auto;gap:10px;margin-top:6px}
+#keybox{margin-top:16px;padding-top:16px;border-top:1px solid var(--line);display:grid;gap:10px}
+#keybox ol{margin:0;padding-left:20px}
+.or{display:flex;align-items:center;gap:14px;margin:18px 0;color:var(--mute);font-size:13px}
+.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.drop{display:block;font-weight:500;border:2px dashed #bdbdb7;border-radius:14px;padding:30px 20px;text-align:center;cursor:pointer;font-size:15px}
+.drop b{display:block;font-size:17px}
+.drop:hover,.over .drop{border-color:var(--ink);background:var(--bg)}
+.foot{margin-top:18px;font-size:13px;color:var(--mute)}
+/* editor */
+#edit{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;max-width:1320px;margin:0 auto;padding:20px 24px 60px;align-items:start}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
+.bar h2{font-size:20px;font-weight:800;letter-spacing:-.01em;margin-right:auto}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.ph{position:relative;display:block;width:100%;aspect-ratio:3/2;padding:0;border:0;border-radius:10px;overflow:hidden;background:#ddd;cursor:pointer}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ph.off img{opacity:.32;filter:grayscale(1)}
+.ph.sel{outline:3px solid var(--ink);outline-offset:2px}
+.ph.into{box-shadow:-5px 0 0 var(--ink)}
+.ph i{position:absolute;left:7px;top:7px;min-width:25px;height:25px;padding:0 6px;border-radius:7px;background:var(--lime);font:800 13px/25px Manrope,sans-serif;text-align:center}
+.ph span{position:absolute;left:7px;bottom:7px;padding:2px 7px;border-radius:6px;background:rgba(20,20,20,.8);color:#fff;font-size:12px;font-weight:600}
+#one{margin:0 0 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
+#one .row{display:flex;gap:8px}
+#one .row .btn{flex:1}
+#clipbox{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-top:12px;border-top:1px solid var(--line)}
+#clipbox p{flex:1 1 260px}
+aside{position:sticky;top:16px;display:grid;gap:14px}
+#stage{background:#141414;border-radius:16px;overflow:hidden;position:relative}
+#stage canvas,#stage video{display:block;width:100%;max-height:62vh;object-fit:contain;margin:0 auto}
+.play{display:flex;align-items:center;gap:10px;padding:8px 12px;color:#fff}
+.play button{width:44px;height:44px;border:0;border-radius:50%;background:var(--lime);cursor:pointer;flex:none;display:grid;place-items:center}
+.play svg{width:18px;height:18px;fill:#141414}
+.play input{flex:1;accent-color:#d7f64a}
+.play output{font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+fieldset{margin:0;padding:0;border:0;display:grid;gap:12px}
+legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.meter{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.meter b{display:block;height:100%;width:0;background:var(--ink)}
+#status{display:grid;gap:8px;margin-bottom:14px}
+.check{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600;min-height:32px}
+.check input{width:18px;height:18px;accent-color:#141414;margin:0}
+@media(max-width:900px){#edit{grid-template-columns:minmax(0,1fr);padding:14px 14px 50px}aside{position:static;order:-1}#stage canvas,#stage video{max-height:56vh}}
+@media(max-width:520px){header{padding:10px 14px}#addr{grid-template-columns:1fr}#grid{grid-template-columns:repeat(3,1fr);gap:6px}.panel{padding:16px}.ph span{display:none}}
+@media(prefers-reduced-motion:no-preference){.btn,.drop{transition:border-color .15s,background .15s}}
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#141414"/><path d="M12 9.5v13l11-6.5z" fill="#d7f64a"/></svg>Listing Reel Maker</div>
+  <button class="btn sm" id="restart" hidden>New listing</button>
+</header>
+
+<main id="start">
+  <h1>Turn listing photos into a walkthrough video</h1>
+  <p>Add a home’s photos. It sorts the rooms, moves the camera through each one, adds music and gives you a vertical video to post. Free, no account.</p>
+  <div class="panel">
+    <form id="find">
+      <label for="q">Property address or Zillow link</label>
+      <div id="addr"><input type="text" id="q" placeholder="123 Main St, Houston, TX 77002" autocomplete="off"><button class="btn main" id="findb">Get photos</button></div>
+      <div id="keybox" hidden>
+        <p><b>One-time setup, about 2 minutes.</b> Looking up an address uses a free Apify account. Its free monthly credit covers far more listings than you’ll need.</p>
+        <ol class="small"><li>Make a free account at <a href="https://console.apify.com/sign-up" target="_blank" rel="noopener">apify.com</a> (no card).</li><li>Open <a href="https://console.apify.com/settings/integrations" target="_blank" rel="noopener">Settings, API &amp; Integrations</a> and copy your API token.</li><li>Paste it here.</li></ol>
+        <input type="password" id="key" aria-label="Apify API token" placeholder="Apify API token" autocomplete="off">
+        <label class="check"><input type="checkbox" id="keep" checked>Remember it in this browser</label>
+        <p class="small mute">Your token goes only to Apify. This site has no server and never sees it.</p>
+      </div>
+      <p id="findmsg" class="small" role="status" style="margin-top:10px" hidden></p>
+    </form>
+    <div class="or">or</div>
+    <label class="drop"><input type="file" id="files" accept="image/*" multiple hidden><b>Choose photos</b>or drop them here. 10 to 60 works best.</label>
+  </div>
+  <p class="foot">Your photos stay on your device. Use photos you have permission to use: listing photos usually belong to the photographer or brokerage.</p>
+</main>
+
+<main id="edit" hidden>
+  <section>
+    <div id="status" class="panel" role="status"><span id="stext">Getting ready</span><div class="meter"><b id="sbar"></b></div></div>
+    <div class="bar"><h2 id="count">Photos</h2>
+      <button class="btn sm" id="auto">Pick and sort for me</button><button class="btn sm" id="all">Use all</button>
+      <label class="btn sm">Add photos<input type="file" id="more" accept="image/*" multiple hidden></label></div>
+    <div id="one" class="panel" hidden>
+      <label>Room<select id="room"></select></label>
+      <label>Camera<select id="move"><option value="auto">Automatic</option><option value="push">Walk forward</option><option value="right">Glide right</option><option value="left">Glide left</option><option value="rise">Rise up</option><option value="pull">Step back</option></select></label>
+      <div class="row"><button class="btn sm" id="prev">Earlier</button><button class="btn sm" id="next">Later</button><button class="btn sm" id="tog">Remove</button></div>
+      <div id="clipbox"><p class="small mute" id="cliptext"></p><button class="btn sm" id="prompt">Copy AI prompt</button><button class="btn sm" id="savep">Save this photo</button><label class="btn sm" id="cliplab"><span>Add AI clip</span><input type="file" id="clip" accept="video/mp4,video/quicktime,video/webm" hidden></label></div>
+    </div>
+    <div id="grid"></div>
+    <p class="small mute" style="margin-top:12px">Tap a photo to change it. Drag to reorder on a computer.</p>
+  </section>
+  <aside>
+    <div id="stage"><canvas id="cv" width="540" height="960"></canvas><video id="done" controls playsinline hidden></video>
+      <div class="play" id="play"><button id="pp" aria-label="Play preview"><svg viewBox="0 0 18 18"><path id="pi" d="M4 2v14l12-7z"/></svg></button><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><output id="time">0:00</output></div></div>
+    <div id="work" class="panel" hidden><p id="wtext" style="margin-bottom:8px;font-weight:700"></p><div class="meter"><b id="wbar"></b></div><button class="btn sm" id="cancel" style="margin-top:12px">Cancel</button></div>
+    <button class="btn go" id="make">Make video</button>
+    <a class="btn go" id="dl" hidden>Download video</a>
+    <button class="btn" id="back" hidden>Back to editing</button>
+    <p id="mmsg" class="small err" role="alert" hidden></p>
+    <fieldset class="panel"><legend>Video</legend>
+      <div class="two"><label>Length<select id="len"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60" selected>1 minute</option><option value="90">1½ minutes</option></select></label>
+      <label>Each photo<select id="per"><option value="2">2 seconds</option><option value="3" selected>3 seconds</option><option value="4">4 seconds</option></select></label>
+      <label>Shape<select id="shape"><option value="1080x1920">Reel 9:16</option><option value="1080x1350">Post 4:5</option><option value="1920x1080">YouTube 16:9</option></select></label>
+      <label>Photo look<select id="look"><option value="natural">Enhanced</option><option value="bright">Brighter</option><option value="off">Original</option></select></label>
+      <label>Movement<select id="motion"><option value=".6">Gentle</option><option value="1" selected>Normal</option><option value="1.35">Strong</option></select></label>
+      <label>Between shots<select id="trans"><option value="move">Moving</option><option value="fade">Soft fade</option></select></label></div>
+      <label>Music<select id="music"><option value="open-house">Open house: bright, upbeat</option><option value="golden-hour">Golden hour: warm, relaxed</option><option value="estate">Estate: slow, elegant piano</option><option value="own">My own song</option><option value="none">No music</option></select></label>
+      <input type="file" id="song" accept="audio/*" hidden>
+      <p class="small mute">To use a trending song, pick “No music” and add it inside Instagram or TikTok.</p>
+    </fieldset>
+    <fieldset class="panel"><legend>Text on the video</legend>
+      <label>Address<input type="text" id="t-addr" data-save></label>
+      <label>City<input type="text" id="t-city" data-save></label>
+      <div class="two"><label>Price<input type="text" id="t-price" data-save></label><label>Beds, baths, size<input type="text" id="t-facts" data-save placeholder="4 bed · 2 bath"></label></div>
+      <label class="check"><input type="checkbox" id="t-rooms">Show room names</label>
+      <label>Agent name<input type="text" id="t-agent" data-save></label>
+      <div class="two"><label>Brokerage<input type="text" id="t-broker" data-save></label><label>Phone<input type="tel" id="t-phone" data-save></label></div>
+      <p class="small mute">Agent details appear on a closing card. Leave them empty to skip it.</p>
+    </fieldset>
+  </aside>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
