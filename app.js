@@ -185,7 +185,7 @@ const overlay = {
   state(t) {
     const S = tl.shots, end = S.at(-1)?.end ? S.at(-1) : null, first = S[0]; if (!first) return null;
     if (end && t > end.start - .1) return { k: 'end', a: clamp((t - end.start + .1) / .5, 0, 1) };
-    const until = Math.min(4.2, end ? end.start - .5 : tl.total);
+    const until = first.dur >= 2.4 ? first.dur - .3 : Math.min(first.dur * 2 - .3, tl.total);
     if (t < until && ['t-addr', 't-city', 't-price', 't-facts'].some(txt)) return { k: 'intro', a: Math.min(clamp((t - .15) / .5, 0, 1), clamp((until - t) / .35, 0, 1)) };
     if ($('t-rooms').checked) { const s = S.find(s => t < s.start + s.dur); if (s && !s.end) return { k: 'room:' + ROOMS[s.photo.room], a: Math.min(clamp((t - s.start) / .3, 0, 1), clamp((s.start + s.dur - TRANSITION - t) / .25, 0, 1)) }; }
     return null;
@@ -203,13 +203,13 @@ const overlay = {
     const slide = (1 - e) * 34 * u;
     if (k === 'intro') {
       let y = h * (h > w ? .70 : .84) + slide; const facts = [txt('t-price'), txt('t-facts')].filter(Boolean).join('   ');
-      if (facts) { line(facts, 46, 700, y); y -= 74 * u; }
-      if (txt('t-city')) { line(txt('t-city'), 44, 600, y); y -= 62 * u; }
-      line(txt('t-addr'), 92, 800, y);
+      if (facts) { line(facts, 56, 700, y); y -= 84 * u; }
+      if (txt('t-city')) { line(txt('t-city'), 54, 600, y); y -= 76 * u; }
+      line(txt('t-addr'), 100, 800, y);
     } else if (k === 'end') {
       const y = h * .48 + slide; line(txt('t-agent') || txt('t-broker'), 88, 800, y, 'center');
-      if (txt('t-agent')) line(txt('t-broker'), 46, 600, y + 78 * u, 'center');
-      line(txt('t-phone'), 58, 700, y + 176 * u, 'center');
+      if (txt('t-agent')) line(txt('t-broker'), 56, 600, y + 86 * u, 'center');
+      line(txt('t-phone'), 66, 700, y + 196 * u, 'center');
     } else line(k.slice(5), 58, 700, h * (h > w ? .74 : .88) + slide);
     return c;
   }

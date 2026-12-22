@@ -25,7 +25,7 @@ void main(){
 
 const SHOT = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o;
-uniform sampler2D col,dep; uniform float ar,asp,h,cz,lod,dim,flip; uniform vec2 v,c;
+uniform sampler2D col,dep; uniform float ar,asp,h,cz,lod,dim; uniform vec2 v,c;
 vec2 st(vec2 q){ return vec2(q.x/ar+.5,q.y+.5); }
 float D(vec2 q){ return textureLod(dep,vec2(st(q).x,1.-st(q).y),0.).r; }
 void main(){
@@ -39,8 +39,9 @@ void main(){
 const MIX = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o;
 uniform sampler2D A,B,T; uniform float m,mode,dir,text;
-vec3 zb(sampler2D s,vec2 u,float z,float b){ vec3 r=vec3(0); for(int i=0;i<10;i++){ float k=z+b*float(i)/9.; r+=texture(s,(u-.5)/k+.5).rgb; } return r/10.; }
-vec3 sb(sampler2D s,vec2 u,float x,float b){ vec3 r=vec3(0); for(int i=0;i<10;i++) r+=texture(s,u+vec2(x+b*(float(i)/9.-.5),0)).rgb; return r/10.; }
+float rnd(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
+vec3 zb(sampler2D s,vec2 u,float z,float b){ vec3 r=vec3(0); float j=rnd(gl_FragCoord.xy); for(int i=0;i<20;i++){ float k=z+b*(float(i)+j)/20.; r+=texture(s,(u-.5)/k+.5).rgb; } return r/20.; }
+vec3 sb(sampler2D s,vec2 u,float x,float b){ vec3 r=vec3(0); float j=rnd(gl_FragCoord.xy); for(int i=0;i<24;i++) r+=texture(s,u+vec2(x+b*((float(i)+j)/24.-.5),0)).rgb; return r/24.; }
 void main(){
   vec3 c;
   if(m<=0.) c=texture(A,uv).rgb;
@@ -62,7 +63,7 @@ export function camera(move, u, a, asp, focus, strength) {
   const e = lerp(u, u * u * (3 - 2 * u), .35), k = strength;
   const slack = h => Math.max(0, a / 2 - h * asp);
   if (move === 'left' || move === 'right') {
-    const h = H * .94, s = move === 'right' ? 1 : -1, c = .05 * k;
+    const h = H * .94, s = move === 'right' ? 1 : -1, c = .042 * k;
     const S = clamp(slack(h) - c, 0, .40);
     const x = lerp(-S, S, e) * s;
     return { v: [x, 0], h: lerp(h, h * .97, e), c: [lerp(-c, c, e) * s, 0], cz: lerp(.02, .10, e) * k };
@@ -154,7 +155,7 @@ export class Engine {
     const on = look !== 'off' && g, lift = look === 'bright' ? .88 : 1;
     gl.uniform3fv(P.u.gain, on ? g.gain : [1, 1, 1]);
     gl.uniform4fv(P.u.lv, on ? [g.lo, g.hi, g.gamma * lift, look === 'bright' ? .20 : .13] : [0, 1, 1, 0]);
-    gl.uniform1f(P.u.sharp, on ? .6 : 0);
+    gl.uniform1f(P.u.sharp, on ? .42 : 0);
     gl.drawArrays(gl.TRIANGLES, 0, 3); gl.deleteFramebuffer(f); gl.deleteTexture(srcTex);
     gl.bindTexture(gl.TEXTURE_2D, col); gl.generateMipmap(gl.TEXTURE_2D);
     return { col, ar: w / h, h };
