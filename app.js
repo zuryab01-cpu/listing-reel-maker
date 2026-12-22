@@ -1,0 +1,372 @@
+import { Engine, TRANSITION } from './engine.js';
+const $ = id => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+const ROOMS = { front: 'Front', entry: 'Entry', living: 'Living room', dining: 'Dining', kitchen: 'Kitchen', office: 'Office', bedroom: 'Bedroom', bath: 'Bathroom', laundry: 'Laundry', closet: 'Closet', garage: 'Garage', back: 'Backyard', pool: 'Pool', aerial: 'From above', detail: 'Detail', plan: 'Floor plan' };
+const ORDER = Object.keys(ROOMS);
+const WORTH = { front: 1.2, entry: .8, living: 1.1, dining: .8, kitchen: 1.15, office: .6, bedroom: .9, bath: .85, laundry: .3, closet: .25, garage: .35, back: .8, pool: 1.1, aerial: .7, detail: .3, plan: 0 };
+const OUTSIDE = new Set(['front', 'back', 'pool', 'aerial', 'garage']);
+const MUSIC = { 'open-house': { bpm: 120, loop: 48, from: 4 }, 'golden-hour': { bpm: 92, loop: 41.73913832, from: 0 }, 'estate': { bpm: 76, loop: 37.89473923, from: 0 } };
+
+let photos = [], sel = null, manual = false, tl = { shots: [], total: 0 }, engine, song = null, playing = false, pos = 0, exporting = false, batch = 0;
+
+/* ---------- AI worker ---------- */
+let worker, seq = 0; const waits = new Map(), dl = {};
+function ask(type, d) {
+  if (!worker) {
+    worker = new Worker('worker.js', { type: 'module' });
+    worker.onmessage = ({ data }) => {
+      if (data.progress) { dl[data.progress] = data.value; status(); return; }
+      const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
+    };
+    worker.onerror = () => { for (const w of waits.values()) w[1](new Error('AI could not start')); waits.clear(); };
+  }
+  return new Promise((ok, no) => { const id = ++seq; waits.set(id, [ok, no]); worker.postMessage({ id, type, ...d }, [d.px.buffer]); });
+}
+function pixels(img, w, h) {
+  const c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true });
+  x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h); return x.getImageData(0, 0, w, h).data;
+}
+
+/* ---------- photos in ---------- */
+let sorting = 0, sorted = 0, deepNeed = 0, deepDone = 0, aiFail = false;
+function status() {
+  let t = '', v = 1;
+  if (sorted < sorting) { t = (dl.vision ?? 0) < 1 ? 'Loading room recognition (9 MB, first time only)' : `Recognizing rooms: ${sorted} of ${sorting}`; v = (dl.vision ?? 0) < 1 ? dl.vision ?? 0 : sorted / sorting; }
+  else if (deepDone < deepNeed) { t = (dl.depth ?? 0) < 1 ? 'Loading camera movement (27 MB, first time only)' : `Preparing camera movement: ${deepDone} of ${deepNeed}`; v = (dl.depth ?? 0) < 1 ? dl.depth ?? 0 : deepDone / deepNeed; }
+  else if (aiFail) t = 'Room recognition couldn’t load, so sort the photos yourself. The video will use simpler movement.';
+  $('status').hidden = !t; $('stext').textContent = t; $('sbar').style.width = v * 100 + '%';
+}
+function grade(px) {
+  const n = px.length / 4, l = new Float32Array(n), s = [0, 0, 0];
+  for (let i = 0; i < n; i++) { const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2]; l[i] = (.2126 * r + .7152 * g + .0722 * b) / 255; s[0] += r; s[1] += g; s[2] += b; }
+  const mean = l.reduce((a, b) => a + b, 0) / n, o = l.sort(), avg = (s[0] + s[1] + s[2]) / 3 || 1;
+  const lo = clamp(o[Math.floor(n * .005)] * .85, 0, .07), hi = clamp(o[Math.floor(n * .995)], .8, 1);
+  return { lo, hi, gamma: clamp(Math.log(.54) / Math.log(clamp((mean - lo) / (hi - lo), .05, .95)), .82, 1.06), wb: s.map(x => clamp(1 + (avg / (x || 1) - 1) * .45, .94, 1.06)), gain: [1, 1, 1] };
+}
+async function addPhotos(blobs) {
+  const mine = batch, fresh = []; let bad = 0;
+  for (const b of blobs) {
+    try {
+      const img = await createImageBitmap(b); if (Math.min(img.width, img.height) < 200) { img.close(); bad++; continue; }
+      const w = 360, h = Math.round(360 * img.height / img.width), c = new OffscreenCanvas(w, h);
+      const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
+      const p = { id: crypto.randomUUID(), blob: b, w: img.width, h: img.height, idx: photos.length + fresh.length, on: true, room: 'living', move: 'auto', thumb: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: .82 })), grade: grade(pixels(img, 160, 110)) };
+      p.small = pixels(img, 224, 224); const k = 448 / Math.max(img.width, img.height); p.dw = Math.max(14, Math.round(img.width * k / 14) * 14); p.dh = Math.max(14, Math.round(img.height * k / 14) * 14);
+      img.close(); fresh.push(p);
+    } catch { bad++; }
+    if (mine !== batch) return;
+  }
+  if (!fresh.length) throw new Error(bad ? 'Those files couldn’t be opened. Please use JPG, PNG or WebP photos.' : 'No photos found.');
+  photos.push(...fresh);
+  $('start').hidden = true; $('edit').hidden = false; $('restart').hidden = false;
+  try { engine ??= new Engine($('cv')); } catch (e) { fail(e.message); $('make').disabled = true; return; }
+  if (photos.length > fresh.length) manual = true; else autoPick();
+  sorting += fresh.length; status(); layout();
+  await Promise.all(fresh.map(async p => {
+    try { const r = await ask('classify', { px: p.small, w: 224, h: 224 }); p.small = null; p.emb = r.emb; p.score = r.score; } catch { aiFail = true; }
+    if (mine === batch) { sorted++; status(); }
+  }));
+  if (mine !== batch) return;
+  label(fresh); if (!manual) autoPick(); layout();
+}
+/** Turn raw scores into rooms; neighbours in the listing order usually show the same room. */
+function label(list) {
+  const prob = p => { const k = Object.keys(p.score), m = Math.max(...Object.values(p.score)), e = k.map(x => Math.exp(p.score[x] - m)), s = e.reduce((a, b) => a + b); return Object.fromEntries(k.map((x, i) => [x, Math.log(e[i] / s + 1e-4)])); };
+  const L = list.filter(p => p.score), P = L.map(prob);
+  L.forEach((p, i) => {
+    let best = -1e9;
+    for (const k in P[i]) { const v = P[i][k] + .12 * ((P[i - 1]?.[k] ?? -4) + (P[i + 1]?.[k] ?? -4)); if (v > best) { best = v; p.room = k; } }
+    p.grade.gain = OUTSIDE.has(p.room) ? [1, 1, 1] : p.grade.wb;
+  });
+}
+const beatLen = () => { const m = $('music').value; return m === 'own' ? song?.beat : MUSIC[m] ? 60 / MUSIC[m].bpm : 0; };
+function shotLen() { const w = +$('per').value + .001, b = beatLen(); if (!b) return +$('per').value; const step = b < .55 ? b : b * 2; return Math.max(1, Math.round(w / step)) * step; }
+const hasEnd = () => ['t-agent', 't-broker', 't-phone'].some(i => $(i).value.trim());
+const END = 3.5;
+
+function autoPick() {
+  const want = Math.max(4, Math.round((+$('len').value - (hasEnd() ? END : 0)) / shotLen()));
+  const sim = (a, b) => a.emb && b.emb ? a.emb.reduce((s, x, i) => s + x * b.emb[i], 0) : 0;
+  const left = photos.filter(p => p.room !== 'plan'), got = [], n = {};
+  const first = left.filter(p => p.room === 'front').sort((a, b) => a.idx - b.idx)[0];
+  if (first) { got.push(first); left.splice(left.indexOf(first), 1); n.front = 1; }
+  while (got.length < want && left.length) {
+    let best = -1, bi = 0;
+    left.forEach((p, i) => {
+      const twin = Math.max(0, ...got.map(g => sim(p, g)));
+      const v = WORTH[p.room] * .62 ** (n[p.room] || 0) * (1 - .8 * clamp((twin - .8) / .18, 0, 1)) * (1 - .15 * p.idx / photos.length);
+      if (v > best) { best = v; bi = i; }
+    });
+    const p = left.splice(bi, 1)[0]; got.push(p); n[p.room] = (n[p.room] || 0) + 1;
+  }
+  for (const p of photos) p.on = got.includes(p);
+  tidy(first); manual = false;
+}
+function tidy(first) {
+  if (!photos.some(p => p.score)) return;
+  first ??= photos.find(p => p.on && p.room === 'front');
+  const air = photos.filter(p => p.room === 'aerial').sort((a, b) => a.idx - b.idx)[0];
+  const rank = p => p === first ? -2 : p === air && first ? -1 : ORDER.indexOf(p.room);
+  photos.sort((a, b) => rank(a) - rank(b) || a.idx - b.idx);
+}
+
+/* ---------- timeline ---------- */
+function build() {
+  const on = photos.filter(p => p.on), d = shotLen(), shots = []; let t = 0, side = 1, inside = 0;
+  on.forEach((p, i) => {
+    let mv = p.move;
+    if (mv === 'auto') {
+      if (p.w < p.h * 1.1) mv = 'push';
+      else if (p.room === 'front') mv = i ? 'push' : 'rise';
+      else if (p.room === 'aerial') mv = 'pull';
+      else if (p.room === 'entry' || p.room === 'bath' || p.room === 'closet') mv = 'push';
+      else { inside++; mv = inside % 3 === 0 ? 'push' : (side = -side) > 0 ? 'left' : 'right'; }
+    }
+    const prev = shots[i - 1], mode = $('trans').value === 'fade' ? 2 : prev && prev.photo.room === p.room ? 1 : 0;
+    shots.push({ photo: p, move: mv, start: t, dur: d, span: d + (i ? TRANSITION : 0), mode, dir: mv === 'left' ? -1 : 1 }); t += d;
+  });
+  if (on.length && hasEnd()) { const p = on.find(p => p.room === 'front') || on[0]; shots.push({ photo: p, end: true, move: 'push', start: t, dur: END, span: END + TRANSITION, mode: 2, dir: 1 }); t += END; }
+  tl = { shots, total: t };
+}
+const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+function layout() {
+  build(); audioKey = null; if (playing) stop();
+  const n = photos.filter(p => p.on).length;
+  $('count').textContent = `${n} of ${photos.length} photos · ${fmt(tl.total)}`;
+  let k = 0; const g = $('grid');
+  g.replaceChildren(...photos.map(p => {
+    const b = document.createElement('button'); b.className = 'ph' + (p.on ? '' : ' off') + (p === sel ? ' sel' : ''); b.draggable = true;
+    b.setAttribute('aria-label', `${ROOMS[p.room]}, ${p.on ? 'in the video' : 'not used'}`);
+    const im = new Image(); im.src = p.thumb; im.alt = ''; im.draggable = false; b.append(im);
+    if (p.on) { const i = document.createElement('i'); i.textContent = ++k; b.append(i); }
+    const s = document.createElement('span'); s.textContent = (p.clip ? 'AI clip · ' : '') + ROOMS[p.room]; b.append(s);
+    b.onclick = () => { sel = sel === p ? null : p; if (sel?.on) pos = (tl.shots.find(s => s.photo === p)?.start ?? 0) + 1; layout(); if (sel) $('one').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
+    b.ondragstart = e => { drag = p; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); };
+    b.ondragover = e => { if (drag) { e.preventDefault(); b.classList.add('into'); } };
+    b.ondragleave = () => b.classList.remove('into');
+    b.ondrop = e => { if (!drag) return; e.preventDefault(); e.stopPropagation(); if (drag !== p) { photos.splice(photos.indexOf(drag), 1); photos.splice(photos.indexOf(p), 0, drag); manual = true; } drag = null; layout(); };
+    b.ondragend = () => { drag = null; };
+    return b;
+  }));
+  $('one').hidden = !sel;
+  if (sel) {
+    $('room').value = sel.room; $('move').value = sel.move; $('move').disabled = !!sel.clip; $('tog').textContent = sel.on ? 'Remove' : 'Use it';
+    $('cliptext').textContent = sel.clip ? 'This shot uses your AI clip instead of the photo.' : 'Want a fan spinning or a fire burning? Make a clip of this photo in Google Flow or Meta AI, then add it here.';
+    $('cliplab').firstElementChild.textContent = sel.clip ? 'Remove AI clip' : 'Add AI clip'; $('prompt').hidden = $('savep').hidden = !!sel.clip;
+  }
+  pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); deepen(); $('make').disabled = !n || exporting;
+}
+let drag = null;
+
+/* ---------- depth ---------- */
+let deep = false;
+async function deepen() {
+  deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.depth || p.nodepth)).length; status();
+  if (deep || sorted < sorting) return; deep = true;
+  const mine = batch;
+  for (let p; mine === batch && (p = photos.find(p => p.on && !p.clip && !p.depth && !p.nodepth));) {
+    try {
+      const img = await createImageBitmap(p.blob), px = pixels(img, p.dw, p.dh); img.close();
+      const d = p.depth = await ask('depth', { px, w: p.dw, h: p.dh });
+      let a = 0, b = 0; for (let y = Math.floor(d.h * .3); y < d.h * .75; y++) for (let x = 0; x < d.w; x++) { const w = (1 - d.depth[y * d.w + x]) ** 12; a += w * x; b += w; }
+      p.focus = b ? (a / b / d.w - .5) * p.w / p.h : 0;
+      if (tl.shots.some(s => s.photo === p && pos >= s.start - TRANSITION && pos < s.start + s.dur) && !playing) draw();
+    } catch { p.nodepth = true; }
+    deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.depth || p.nodepth)).length; status();
+  }
+  deep = false; if (mine !== batch) deepen();
+}
+
+/* ---------- text overlay ---------- */
+const txt = i => $(i).value.trim();
+const overlay = {
+  c: document.createElement('canvas'),
+  state(t) {
+    const S = tl.shots, end = S.at(-1)?.end ? S.at(-1) : null, first = S[0]; if (!first) return null;
+    if (end && t > end.start - .1) return { k: 'end', a: clamp((t - end.start + .1) / .5, 0, 1) };
+    const until = Math.min(4.2, end ? end.start - .5 : tl.total);
+    if (t < until && ['t-addr', 't-city', 't-price', 't-facts'].some(txt)) return { k: 'intro', a: Math.min(clamp((t - .15) / .5, 0, 1), clamp((until - t) / .35, 0, 1)) };
+    if ($('t-rooms').checked) { const s = S.find(s => t < s.start + s.dur); if (s && !s.end) return { k: 'room:' + ROOMS[s.photo.room], a: Math.min(clamp((t - s.start) / .3, 0, 1), clamp((s.start + s.dur - TRANSITION - t) / .25, 0, 1)) }; }
+    return null;
+  },
+  key(t) { const s = this.state(t); return s && s.a > 0 ? `${s.k}|${s.a.toFixed(3)}|${engine.w}` : ''; },
+  draw(t, w, h) {
+    const { k, a } = this.state(t), c = this.c, e = 1 - (1 - a) ** 3; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const x = c.getContext('2d'), u = Math.min(w, h * .8) / 1080; x.clearRect(0, 0, w, h); x.globalAlpha = e; x.fillStyle = '#fff'; x.textBaseline = 'alphabetic';
+    x.shadowColor = 'rgba(0,0,0,.6)'; x.shadowBlur = 28 * u; x.shadowOffsetY = 3 * u;
+    const line = (s, size, weight, y, align = 'left', max = w * .84) => {
+      if (!s) return 0; x.textAlign = align; let z = size * u; x.font = `${weight} ${z}px Manrope, sans-serif`;
+      const m = x.measureText(s).width; if (m > max) { z *= max / m; x.font = `${weight} ${z}px Manrope, sans-serif`; }
+      const X = align === 'center' ? w / 2 : w * .08; x.fillText(s, X, y); x.fillText(s, X, y); return z;
+    };
+    const slide = (1 - e) * 34 * u;
+    if (k === 'intro') {
+      let y = h * (h > w ? .70 : .84) + slide; const facts = [txt('t-price'), txt('t-facts')].filter(Boolean).join('   ');
+      if (facts) { line(facts, 46, 700, y); y -= 74 * u; }
+      if (txt('t-city')) { line(txt('t-city'), 44, 600, y); y -= 62 * u; }
+      line(txt('t-addr'), 92, 800, y);
+    } else if (k === 'end') {
+      const y = h * .48 + slide; line(txt('t-agent') || txt('t-broker'), 88, 800, y, 'center');
+      if (txt('t-agent')) line(txt('t-broker'), 46, 600, y + 78 * u, 'center');
+      line(txt('t-phone'), 58, 700, y + 176 * u, 'center');
+    } else line(k.slice(5), 58, 700, h * (h > w ? .74 : .88) + slide);
+    return c;
+  }
+};
+
+/* ---------- preview ---------- */
+const opts = () => ({ look: $('look').value, motion: +$('motion').value });
+const size = () => $('shape').value.split('x').map(Number);
+let busy = false, again = false;
+async function draw() {
+  if (!engine || exporting) return; if (busy) { again = true; return; } busy = true;
+  try { do { again = false; if (exporting) break; const [w, h] = size(); engine.resize(w / 2, h / 2); await engine.frame(pos, tl, opts(), overlay); } while (again); } finally { busy = false; }
+  $('time').textContent = `${fmt(pos)} / ${fmt(tl.total)}`; if (document.activeElement !== $('seek') || playing) $('seek').value = tl.total ? pos / tl.total * 1000 : 0;
+}
+let actx, node, audioKey = null, mixed = null;
+const ac = () => actx ??= new AudioContext({ sampleRate: 48000 });
+const tracks = {};
+async function mixdown() {
+  const m = $('music').value, key = m + '|' + tl.total + '|' + (song?.name || ''); if (key === audioKey) return mixed;
+  if (m === 'none' || (m === 'own' && !song) || !tl.total) { audioKey = key; return mixed = null; }
+  let buf, loop, from = 0;
+  if (m === 'own') { buf = song.buf; loop = buf.duration; from = song.first; }
+  else { buf = await (tracks[m] ??= fetch(`music/${m}.mp3`).then(r => r.arrayBuffer()).then(b => ac().decodeAudioData(b))); ({ loop, from } = MUSIC[m]); }
+  const o = new OfflineAudioContext(2, Math.ceil(tl.total * 48000), 48000), g = o.createGain(); g.connect(o.destination);
+  const v = m === 'own' ? .85 : .62; g.gain.setValueAtTime(0, 0); g.gain.linearRampToValueAtTime(v, .08); g.gain.setValueAtTime(v, Math.max(.1, tl.total - 1.8)); g.gain.linearRampToValueAtTime(0, tl.total);
+  for (let t = -from; t < tl.total; t += loop) { const s = o.createBufferSource(); s.buffer = buf; s.connect(g); if (t < 0) s.start(0, -t, loop + t); else s.start(t, 0, loop); }
+  mixed = await o.startRendering(); audioKey = key; return mixed;
+}
+async function play() {
+  if (!tl.total) return; if (pos > tl.total - .2) pos = 0; playing = true; $('pi').setAttribute('d', 'M4 2h4v14H4zM11 2h4v14h-4z'); $('pp').setAttribute('aria-label', 'Pause');
+  const c = ac(); await c.resume(); const b = await mixdown().catch(() => null); if (!playing) return;
+  if (b) { node = c.createBufferSource(); node.buffer = b; node.connect(c.destination); node.start(0, pos); }
+  const t0 = c.currentTime - pos;
+  (async function tick() { if (!playing) return; pos = c.currentTime - t0; if (pos >= tl.total) { pos = tl.total - .01; stop(); return; } await draw(); requestAnimationFrame(tick); })();
+}
+function stop() { playing = false; try { node?.stop(); } catch { } node = null; $('pi').setAttribute('d', 'M4 2v14l12-7z'); $('pp').setAttribute('aria-label', 'Play preview'); }
+
+/** Find the beat of an uploaded song so shot changes land on it. */
+function beatOf(buf) {
+  const x = buf.getChannelData(0), sr = buf.sampleRate, hop = 512, n = Math.min(Math.floor(x.length / hop), Math.floor(75 * sr / hop)), e = new Float32Array(n); let pr = 0, lp = 0;
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < hop; j++) { lp += .03 * (x[i * hop + j] - lp); s += lp * lp; } s = Math.log(1e-6 + s); e[i] = Math.max(0, s - pr); pr = s; }
+  const m = e.reduce((a, b) => a + b, 0) / n; let best = 0, lag = 0;
+  for (let L = Math.floor(60 / 165 * sr / hop); L <= 60 / 72 * sr / hop; L++) for (const f of [0, .25, .5, .75]) { const l = L + f; let s = 0, c = 0; for (let i = 0; i + 4 * l < n; i++) { s += (e[i] - m) * ((e[Math.round(i + l)] - m) + (e[Math.round(i + 2 * l)] - m) + (e[Math.round(i + 4 * l)] - m)); c++; } s /= c || 1; if (s > best) { best = s; lag = l; } }
+  if (!lag) return { beat: 0, first: 0 };
+  let bo = 0, bs = -1; for (let o = 0; o < lag; o++) { let s = 0; for (let k = o; k < n; k += lag) s += e[Math.round(k)] || 0; if (s > bs) { bs = s; bo = o; } }
+  return { beat: lag * hop / sr, first: bo * hop / sr };
+}
+
+/* ---------- export ---------- */
+let abort = false, lastUrl;
+function fail(m) { $('mmsg').textContent = m; $('mmsg').hidden = !m; }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function make() {
+  stop(); fail(''); abort = false; exporting = true; $('make').disabled = true; $('work').hidden = false; $('make').hidden = true; $('play').hidden = true;
+  const prog = (t, v) => { $('wtext').textContent = t; $('wbar').style.width = v * 100 + '%'; };
+  let out;
+  try {
+    while (!abort && (sorted < sorting || photos.some(p => p.on && !p.clip && !p.depth && !p.nodepth))) { deepen(); prog(`Preparing camera movement: ${deepDone} of ${deepNeed}`, deepDone / (deepNeed || 1)); await wait(250); }
+    while (busy) await wait(10);
+    const M = await import('mediabunny'), [w, h] = size(), fps = 30, N = Math.round(tl.total * fps);
+    if (!window.VideoEncoder || !await M.canEncodeVideo('avc', { width: w, height: h, bitrate: 12e6 })) throw new Error('This browser can’t save MP4 video. Please open this page in Chrome, Edge or Safari.');
+    prog('Mixing the music', 0); const audio = await mixdown();
+    await document.fonts.load('800 40px Manrope').catch(() => { });
+    engine.resize(w, h);
+    out = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
+    const vs = new M.CanvasSource($('cv'), { codec: 'avc', bitrate: 12e6, keyFrameInterval: 2 }); out.addVideoTrack(vs, { frameRate: fps });
+    let as; if (audio) { if (!await M.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192e3 })) (await import('./vendor/mediabunny-aac-encoder.min.mjs')).registerAacEncoder(); as = new M.AudioBufferSource({ codec: 'aac', bitrate: 192e3 }); out.addAudioTrack(as); }
+    await out.start(); if (as) { await as.add(audio); as.close(); }
+    const t0 = performance.now(), o = opts();
+    for (let i = 0; i < N; i++) {
+      if (abort) throw 0;
+      await engine.frame(i / fps, tl, o, overlay); await vs.add(i / fps, 1 / fps);
+      if (i % 6 === 0) { const s = (performance.now() - t0) / (i + 1) * (N - i) / 1000; prog(`Making your video: ${Math.round(i / N * 100)}%` + (i > 45 ? `, about ${s > 90 ? Math.round(s / 60) + ' min' : Math.ceil(s) + ' s'} left` : ''), i / N); await wait(0); }
+    }
+    vs.close(); await out.finalize();
+    const file = new Blob([out.target.buffer], { type: 'video/mp4' }); if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = URL.createObjectURL(file);
+    $('done').src = lastUrl; $('done').hidden = false; $('cv').hidden = true; $('dl').href = lastUrl;
+    $('dl').download = (txt('t-addr') || 'listing').replace(/[^\p{L}\d]+/gu, '-').replace(/^-|-$/g, '') + '-reel.mp4'; $('dl').hidden = $('back').hidden = false; window.lastVideo = file;
+  } catch (e) { if (e !== 0) { console.error(e); fail(e.message || 'Something went wrong while making the video. Please try again.'); } try { await out?.cancel(); } catch { } backToEdit(); }
+  finally { exporting = false; $('work').hidden = true; $('make').disabled = false; engine.textKey = null; if (!$('cv').hidden) draw(); }
+}
+function backToEdit() { $('done').pause(); $('done').hidden = true; $('cv').hidden = $('play').hidden = $('make').hidden = false; $('dl').hidden = $('back').hidden = true; exporting = false; draw(); }
+
+/* ---------- address lookup (the visitor's own free Apify token) ---------- */
+const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { } } };
+function photoUrls(it) {
+  const big = p => (p.mixedSources?.jpeg || []).filter(x => x.url).sort((a, b) => (b.width || 0) - (a.width || 0))[0]?.url;
+  for (const k of ['listingPhotos', 'responsivePhotos', 'originalPhotos', 'photos']) { const u = (it[k] || []).map(p => typeof p === 'string' ? p : k === 'listingPhotos' ? p.url || big(p) : big(p) || p.url).filter(u => /^https:\/\//.test(u || '')); if (u.length) return [...new Set(u)]; }
+  return [];
+}
+async function lookup(q, token) {
+  const link = /^https?:\/\//i.test(q); if (link && !/^https?:\/\/([\w-]+\.)*zillow\.com\//i.test(q)) throw new Error('That link isn’t from Zillow. Paste a Zillow link or type the address.');
+  const r = await fetch('https://api.apify.com/v2/acts/maxcopell~zillow-detail-scraper/run-sync-get-dataset-items?maxItems=1&timeout=180', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify({ ...(link ? { startUrls: [{ url: q.split('?')[0] }] } : { addresses: [q] }), propertyStatus: 'FOR_SALE' }) }).catch(() => { throw new Error('Couldn’t reach Apify. Check your connection and try again.'); });
+  if (r.status === 401) { const e = new Error('Apify didn’t accept that token. Copy it again and paste it here.'); e.key = 1; throw e; }
+  if (r.status === 402) throw new Error('This Apify account has used its free credit for the month. Add the photos yourself instead.');
+  if (!r.ok) throw new Error('The lookup didn’t work this time. Try the Zillow link, or add the photos yourself.');
+  const it = (await r.json())[0], urls = it ? photoUrls(it) : [];
+  if (!it || it.isValid === false || !urls.length) throw new Error('No photos found for that address. Try the Zillow link, or add the photos yourself.');
+  return { it, urls };
+}
+$('find').onsubmit = async e => {
+  e.preventDefault(); const q = $('q').value.trim(), msg = (t, bad) => { $('findmsg').hidden = !t; $('findmsg').textContent = t; $('findmsg').className = 'small' + (bad ? ' err' : ''); };
+  if (!q) return msg('Type an address or paste a Zillow link.', 1);
+  const key = $('key').value.trim() || store.get('apify'); if (!key) { $('keybox').hidden = false; $('key').focus(); return msg(''); }
+  $('findb').disabled = true; msg('Finding the listing. This takes up to a minute.');
+  try {
+    const { it, urls } = await lookup(q, key); store.set('apify', $('keep').checked ? key : null);
+    const use = urls.slice(0, 60), blobs = []; let done = 0, next = 0;
+    await Promise.all(Array(6).fill().map(async () => { while (next < use.length) { const i = next++; try { const r = await fetch(use[i], { referrerPolicy: 'no-referrer' }); if (r.ok) blobs[i] = await r.blob(); } catch { } msg(`Getting photos: ${++done} of ${use.length}`); } }));
+    const a = it.listingAddress || it.address || {}, set = (i, v) => { $(i).value = v || ''; };
+    set('t-addr', a.street || a.streetAddress); set('t-city', [a.city, a.state].filter(Boolean).join(', ')); set('t-price', it.listingPrice?.formatted || (it.price ? '$' + Number(it.price).toLocaleString('en-US') : ''));
+    set('t-facts', [it.bedrooms && it.bedrooms + ' bed', it.bathrooms && it.bathrooms + ' bath', it.livingArea && Number(it.livingArea).toLocaleString('en-US') + ' sq ft'].filter(Boolean).join(' · '));
+    set('t-agent', it.agent?.name); set('t-broker', it.broker?.name); set('t-phone', it.agent?.phoneNumber);
+    msg('Opening the photos'); const got = blobs.filter(Boolean); if (!got.length) throw new Error('The photos couldn’t be downloaded. Save them from the listing and add them here.');
+    await start(got); msg('');
+  } catch (x) { if (x.key) { store.set('apify', null); $('keybox').hidden = false; } msg(x.message, 1); }
+  finally { $('findb').disabled = false; }
+};
+
+/* ---------- wiring ---------- */
+async function start(files) { try { await addPhotos(files); } catch (e) { if ($('edit').hidden) { $('findmsg').hidden = false; $('findmsg').className = 'small err'; $('findmsg').textContent = e.message; } else fail(e.message); } }
+const imgs = l => [...l].filter(f => f.type.startsWith('image/'));
+for (const i of ['files', 'more']) $(i).onchange = e => { const f = imgs(e.target.files); e.target.value = ''; if (f.length) start(f); };
+addEventListener('dragover', e => { if (!drag) { e.preventDefault(); document.body.classList.add('over'); } });
+addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('over'); });
+addEventListener('drop', e => { if (drag) return; e.preventDefault(); document.body.classList.remove('over'); const f = imgs(e.dataTransfer.files); if (f.length && !exporting) start(f); });
+$('room').replaceChildren(...ORDER.map(k => new Option(ROOMS[k], k)));
+$('room').onchange = e => { sel.room = e.target.value; sel.grade.gain = OUTSIDE.has(sel.room) ? [1, 1, 1] : sel.grade.wb; if (!manual) tidy(); layout(); };
+$('move').onchange = e => { sel.move = e.target.value; layout(); };
+$('tog').onclick = () => { sel.on = !sel.on; manual = true; layout(); };
+for (const [i, d] of [['prev', -1], ['next', 1]]) $(i).onclick = () => { const a = photos.indexOf(sel), b = a + d; if (b < 0 || b >= photos.length) return; [photos[a], photos[b]] = [photos[b], photos[a]]; manual = true; layout(); };
+$('auto').onclick = () => { autoPick(); layout(); };
+$('all').onclick = () => { for (const p of photos) p.on = p.room !== 'plan'; tidy(); manual = true; layout(); };
+$('len').onchange = $('per').onchange = () => { if (!manual) autoPick(); layout(); };
+for (const i of ['shape', 'look', 'motion', 'trans', 't-rooms']) $(i).onchange = layout;
+$('music').onchange = () => { if ($('music').value === 'own' && !song) { $('song').click(); return; } if (!manual) autoPick(); layout(); };
+$('song').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; fail(''); try { const buf = await ac().decodeAudioData(await f.arrayBuffer()); song = { buf, name: f.name, ...beatOf(buf) }; [...$('music').options].find(o => o.value === 'own').text = 'My song: ' + f.name.slice(0, 28); } catch { fail('That song couldn’t be opened. Try an MP3 file.'); $('music').value = 'none'; } if (!manual) autoPick(); layout(); };
+$('song').addEventListener('cancel', () => { if (!song) { $('music').value = 'none'; layout(); } });
+$('prompt').onclick = async () => {
+  const live = { living: 'the ceiling fan turns slowly and light flickers gently in the fireplace if there is one', kitchen: 'soft daylight shifts across the counters', bedroom: 'the ceiling fan turns slowly and curtains move slightly', back: 'leaves and grass move in a light breeze', front: 'leaves move in a light breeze and clouds drift slowly', pool: 'the water ripples gently' }[sel.room] || 'only natural, subtle movement';
+  const p = `Vertical 9:16 video from this exact photo of a home. Slow, steady camera move forward. ${live[0].toUpperCase() + live.slice(1)}. Keep every wall, window, door, piece of furniture and color exactly as in the photo. Do not add, remove or change anything. No people, no text.`;
+  try { await navigator.clipboard.writeText(p); $('prompt').textContent = 'Copied'; } catch { $('cliptext').textContent = p; } setTimeout(() => { $('prompt').textContent = 'Copy AI prompt'; }, 1800);
+};
+$('savep').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(sel.blob); a.download = ROOMS[sel.room].toLowerCase().replace(/ /g, '-') + '.jpg'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+$('cliplab').onclick = e => { if (sel.clip) { e.preventDefault(); sel.clip = null; layout(); } };
+$('clip').onchange = async e => {
+  const f = e.target.files[0], p = sel; e.target.value = ''; if (!f) return; fail('');
+  try {
+    const M = await import('mediabunny'), inp = new M.Input({ source: new M.BlobSource(f), formats: M.ALL_FORMATS }), tr = await inp.getPrimaryVideoTrack();
+    if (!tr || !await tr.canDecode()) throw 0; const t0 = await tr.getFirstTimestamp(), d = await tr.computeDuration() - t0, sink = new M.CanvasSink(tr, { poolSize: 3 }); let last = null;
+    p.clip = { ar: tr.displayWidth / tr.displayHeight, frame: async t => { const span = shotLen() + TRANSITION, rate = d < span ? d / span : 1, c = await sink.getCanvas(t0 + Math.min(d - .04, t * rate)); return last = c?.canvas || last; } }; p.on = true; layout();
+  } catch { fail('That clip couldn’t be opened. Use an MP4 video.'); }
+};
+$('pp').onclick = () => playing ? stop() : play();
+$('seek').oninput = e => { if (playing) stop(); pos = e.target.value / 1000 * tl.total; draw(); };
+$('make').onclick = make; $('cancel').onclick = () => { abort = true; }; $('back').onclick = backToEdit;
+document.querySelectorAll('[data-save]').forEach(i => { if (['t-agent', 't-broker', 't-phone'].includes(i.id)) i.value = store.get(i.id) || ''; i.oninput = () => { if (['t-agent', 't-broker', 't-phone'].includes(i.id)) store.set(i.id, i.value); engine && (engine.textKey = null); build(); audioKey = null; pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); $('count').textContent = `${photos.filter(p => p.on).length} of ${photos.length} photos · ${fmt(tl.total)}`; }; });
+$('restart').onclick = () => { if (exporting) return; stop(); batch++; photos.forEach(p => URL.revokeObjectURL(p.thumb)); photos = []; sel = null; manual = false; sorting = sorted = deepNeed = deepDone = 0; aiFail = false; pos = 0; for (const i of ['t-addr', 't-city', 't-price', 't-facts']) $(i).value = ''; backToEdit(); fail(''); $('edit').hidden = $('restart').hidden = true; $('start').hidden = false; $('q').value = ''; };
+if (store.get('apify')) $('q').placeholder = 'Paste a Zillow link or type an address';
+document.fonts.ready.then(() => { if (engine) { engine.textKey = null; draw(); } });
