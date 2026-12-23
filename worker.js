@@ -43,7 +43,8 @@ async function classify({ px, w, h }) {
     const d = rooms[k].map(t => t.reduce((a, x, i) => a + x * emb[i], 0)).sort((a, b) => b - a);
     score[k] = 100 * (d.length > 1 ? (d[0] + d[1]) / 2 : d[0]);
   }
-  score.kitchen -= 3.6; // white bathroom vanities read as kitchens without this
+  const others = Math.max(...Object.keys(score).filter(k => k !== 'kitchen' && k !== 'bath').map(k => score[k]));
+  if (score.bath > others) score.kitchen -= 3.6; // white bathroom vanities read as kitchens without this
   return { emb, score };
 }
 

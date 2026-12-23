@@ -29,7 +29,7 @@ function follow(frames, w, h) {
   return out.map((c, i) => { const a = out[i - 1], b = out[i + 1]; return a && b ? { q: c.q, x: (a.x + 2 * c.x + b.x) / 4, y: (a.y + 2 * c.y + b.y) / 4, z: (a.z + 2 * c.z + b.z) / 4 } : c; });
 }
 /** sink: a small CanvasSink of one shot, d seconds long. `until` is how long the clip stays true to the photo. */
-export async function steady(sink, t0, d, w, h, { least = .74, slip = .035 } = {}) {
+export async function steady(sink, t0, d, w, h, { least = .74, slip = .02 } = {}) {
   const frames = [], keys = []; for (let i = 0; i < N; i++) { const c = (await sink.getCanvas(t0 + i / (N - 1) * (d - .05)))?.canvas; if (!c) break; frames.push(grey(c.getContext('2d', { willReadFrequently: true }), w, h)); }
   const path = follow(frames, w, h); let r = 1;
   for (let i = 0; i < path.length; i++) {
