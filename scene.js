@@ -111,8 +111,8 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
   const gw = Math.ceil(W / CELL) + 1, gh = Math.ceil(H / CELL) + 1, at = (x, y) => Math.min(H - 1, y * CELL) * W + Math.min(W - 1, x * CELL), k1 = 1 - far;
   const sample = f => { const o = new Float32Array(gw * gh); for (let y = 0, k = 0; y < gh; y++) for (let x = 0; x < gw; x++, k++) o[k] = z(f[at(x, y)]); return o; };
   const cell = (x, y, f) => { for (let v = y * CELL, y1 = Math.min(H - 1, v + CELL); v <= y1; v++) for (let u = x * CELL, x1 = Math.min(W - 1, u + CELL); u <= x1; u++) f(v * W + u); };
-  const G = [sample(B), sample(O)], one = [], two = [], cut = .045 * k1, fade = new Float32Array(gw * gh).fill(1), torn = new Uint8Array(gw * gh), hides = new Uint8Array(gw * gh), solid = new Uint8Array(gw * gh);
-  for (let k = 0; k < hides.length; k++) hides[k] = G[1][k] - G[0][k] > half * k1 ? 1 : 0;
+  const lift = ease(D, E, gw, gh, at, k1), G = [sample(B), sample(O)], one = [], two = [], cut = .045 * k1, fade = new Float32Array(gw * gh).fill(1), torn = new Uint8Array(gw * gh), hides = new Uint8Array(gw * gh), solid = new Uint8Array(gw * gh);
+  for (let k = 0; k < hides.length; k++) { hides[k] = G[1][k] - G[0][k] > half * k1 ? 1 : 0; if (lift[k]) { G[1][k] += lift[k]; if (!hid[at(k % gw, Math.floor(k / gw))]) G[0][k] += lift[k]; } }
   const reachy = slide(hides, gw, gh, 3, 1);
   for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {
     const c = y * gw + x, t1 = [c, c + 1, c + gw], t2 = [c + gw, c + 1, c + gw + 1]; let on = 0;
@@ -126,7 +126,7 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
     const c = y * gw + x; if (solid[c] === 2 && fade[c] + fade[c + 1] + fade[c + gw] + fade[c + gw + 1] === 4 || !(reachy[c] || reachy[c + 1] || reachy[c + gw] || reachy[c + gw + 1])) continue;
     cell(x, y, i => { if (!E[i] && F[i] - D[i] < .06) { A[i] = 1; F[i] = D[i]; near[i] = 1; } });
   }
-  G.push(sample(F));
+  G.push(sample(F)); for (let k = 0; k < lift.length; k++) if (lift[k]) { const i = at(k % gw, Math.floor(k / gw)); if (!near[i] || F[i] === D[i]) G[2][k] += lift[k]; }
   for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) { let a = 0; cell(x, y, i => { if (near[i] && A[i] > .01) a = 1; }); if (a) two.push(y * gw + x); }
   two.sort((a, b) => G[2][a] - G[2][b]);
   const quads = new Uint32Array(two.length * 6); two.forEach((c, k) => quads.set([c, c + 1, c + gw, c + gw, c + 1, c + gw + 1], k * 6));
@@ -135,6 +135,22 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
   let fx = 0, fs_ = 0; for (let y = Math.floor(gh * .3); y < gh * .75; y++) for (let x = 0; x < gw; x++) { const q = Math.max(0, 1 - (G[1][y * gw + x] - far) / k1) ** 12; fx += q * x; fs_ += q; }
   const z2 = G.map((g, l) => { const o = new Float32Array(g.length * 2); for (let i = 0; i < g.length; i++) { o[i * 2] = g[i]; o[i * 2 + 1] = l === 1 ? fade[i] : 1; } return o; });
   return { W, H, gw, gh, cell: CELL, z: z2, index: [new Uint32Array(one), quads], alpha, fill, low, need, focus: fs_ ? (fx / fs_ / (gw - 1) - .5) * W / H : 0 };
+}
+/** Small steps are not cut out: the surface bends there. Carry the front surface a little past its outline and spread the bend behind it, or the outline would zigzag. */
+function ease(D, E, gw, gh, at, k1) {
+  const n = gw * gh, g = new Float32Array(n), shut = new Uint8Array(n), gx = new Float32Array(n), gy = new Float32Array(n), up = new Float32Array(n), on = new Uint8Array(n);
+  for (let y = 0, k = 0; y < gh; y++) for (let x = 0; x < gw; x++, k++) { const i = at(x, y); g[k] = D[i]; shut[k] = E[i]; }
+  const hi = slide(g, gw, gh, 2, 1), flat = (a, b) => a * b <= 0 ? 0 : Math.abs(a) < Math.abs(b) ? a : b; // slope of the surface itself, not of the step beside it
+  for (let y = 2; y < gh - 2; y++) for (let x = 2; x < gw - 2; x++) { const k = y * gw + x; gx[k] = flat(g[k + 2] - g[k], g[k] - g[k - 2]) / 2; gy[k] = flat(g[k + 2 * gw] - g[k], g[k] - g[k - 2 * gw]) / 2; }
+  for (let y = 2; y < gh - 2; y++) for (let x = 2; x < gw - 2; x++) {
+    const k = y * gw + x; if (shut[k] || hi[k] - g[k] < .012) continue; let top = 0;
+    for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) { const j = k + v * gw + u; if (shut[j] || shut[k + (v >> 1) * gw + (u >> 1)]) continue; const e = g[j] - gx[j] * u - gy[j] * v - g[k]; if (e > top && e < .16) top = e; }
+    up[k] = top * ss(.012, .03, top);
+  }
+  for (let y = 2; y < gh - 2; y++) for (let x = 2; x < gw - 2; x++) { const k = y * gw + x; if (up[k]) for (let v = -2; v <= 2; v++) for (let u = -2; u <= 2; u++) on[k + v * gw + u] = 1; }
+  let a = g.map((v, k) => v + up[k]);
+  for (let pass = 0; pass < 2; pass++) for (const s of [1, gw]) { const b = a.slice(); for (let y = 1; y < gh - 1; y++) for (let x = 1; x < gw - 1; x++) { const k = y * gw + x; if (on[k] && !shut[k] && !shut[k - s] && !shut[k + s]) b[k] = (a[k - s] + 2 * a[k] + a[k + s]) / 4; } a = b; }
+  return a.map((v, k) => shut[k] ? 0 : (v - g[k]) * k1);
 }
 const ss = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
 /** Connected pieces of a mask. */
