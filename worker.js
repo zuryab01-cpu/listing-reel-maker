@@ -1,6 +1,6 @@
 // Runs the AI models on the visitor's own device: room recognition (TinyCLIP), depth (Depth Anything V2 Small, Apache 2.0),
 // filling in what objects hide (MI-GAN, MIT) and making small photos crisp (Real-ESRGAN general x4v3, BSD-3).
-import { build } from './scene.js?v=10';
+import { build } from './scene.js?v=11';
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const BYTES = { vision: 8957217, depth: 27258801, deptha: 27404416, fill: 14067796, crisp: 2395909, crisph: 2392699 }, PART = 3200000, ON_CARD = new Set(['deptha', 'fill', 'crisp', 'crisph']);
 let ort, gpu = null, half = false, rooms;
@@ -98,7 +98,7 @@ async function scene({ blob }) {
   await start(); if (gpu && !sessions.fill) bytes('fill').catch(() => { }); // both downloads at once
   let bmp = await createImageBitmap(blob); const k = Math.min(1, 1536 / Math.max(bmp.width, bmp.height)), W = Math.round(bmp.width * k), H = Math.round(bmp.height * k);
   const { px } = draw(bmp, W, H), d = await depth(bmp); bmp.close();
-  const s = build(px, W, H, d.d, d.w, d.h);
+  const s = build(px, W, H, d.d, d.w, d.h, { wide: gpu });
   if (gpu) try { await paint(s, px); } catch (e) { console.warn('kept the simple fill', e); }
   const { need, fill, low, ...rest } = s, [a, b] = await Promise.all([pack(fill, W, H), pack(low, W, H)]);
   return { ...rest, fill: a, low: b };
