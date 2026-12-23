@@ -1,4 +1,4 @@
-import { lens } from './steady.js?v=10';
+import { lens } from './steady.js?v=11';
 // WebGL2 renderer: moves a real camera path through the 3D set made from each photo, and draws AI clips.
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
@@ -115,7 +115,7 @@ export function camera(move, u, t, a, asp, focus, k, nudge = 0, w = [.25, .4, .8
     return out(aim(focus, nudge, Math.max(0, room(h) - S / 2 * want)), h, lerp(-S / 2, S / 2, e) * (move === 'right' ? 1 : -1), 0, .07 * e * k);
   }
   if (move === 'rise') { const S = Math.min(.12, .07 / (w[2] - w[0] + .05)) * k, h = Math.max(H * .86, Math.min(H * .985, .5 - S / 2 * Math.max(w[2] - w[1], w[1] - w[0]) - .006)); return out(aim(focus, nudge, room(h)), h, 0, lerp(S / 2, -S / 2, e), .09 * e * k); }
-  const far = Math.min(.12 / w[1], .44 / w[2], .5) * k, h = H * .985, f = move === 'pull' ? 1 - e : e; // walk in, or step back out
+  const far = Math.min(.15 / w[1], .46 / w[2], .5) * k, h = H * .985, f = move === 'pull' ? 1 - e : e; // walk in, or step back out
   return out(aim(focus, nudge, room(h)), h, .022 * side * f * k, 0, Math.min(.55 / w[2], far * f));
 }
 

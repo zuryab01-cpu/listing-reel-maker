@@ -1,11 +1,12 @@
 // Turns one photo and its depth map into a small 3D set the camera can really move through.
 // Three layers: 0 = everything, with hidden parts filled in; 1 = surfaces that hide something; 2 = object edges, cut out softly.
 const CELL = 4;
-export function build(px, W, H, d, dw, dh, { far = .22, reach = .4, tau = .07 } = {}) {
+export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, wide = false } = {}) { // wide: clear a wider rim, worth it when an AI model repaints it
   const N = W * H, sorted = Float32Array.from(d).sort(), lo = sorted[Math.floor(d.length * .004)], hi = sorted[Math.floor(d.length * .996)] - lo || 1;
   const n = new Float32Array(d.length); for (let i = 0; i < n.length; i++) n[i] = Math.min(1.04, Math.max(-.01, (d[i] - lo) / hi));
   const D = grow(calm(calm(n, dw, dh), dw, dh), dw, dh, W, H), r = Math.max(3, Math.round(3.1 * Math.max(W / dw, H / dh))), T = tau * .62, half = tau / 2, m = 4 * CELL, z = v => far + (1 - far) * v;
-  const mx = slide(D, W, H, r, 1), mn = slide(D, W, H, r, 0), top = slide(mn, W, H, r, 1), bot = slide(mx, W, H, r, 0);
+  let mx, mn, top, bot; const spread = () => { mx = slide(D, W, H, r, 1); mn = slide(D, W, H, r, 0); top = slide(mn, W, H, r, 1); };
+  spread(); if (rods(D, top, px, W, H, T)) spread(); bot = slide(mx, W, H, r, 0);
 
   // Edges. A real edge jumps; a floor or counter seen at a low angle only slopes. Thin things (rods, chair backs) are caught by the two hats.
   const step = new Uint8Array(N), thin = new Uint8Array(N), sure = new Uint8Array(N);
@@ -86,9 +87,10 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .4, tau = .07 } 
   relax(B, W, H, hid, tau * .6, 14);
 
   // Which colours are missing? Keep clear of each object's own blurred outline.
-  const back = new Uint8Array(N), ring = new Uint8Array(N); // hidden behind something / just under an edge
-  for (let i = 0; i < N; i++) { if (hid[i] && (O[i] - B[i] > half || (E[i] && A[i] > .15))) back[i] = 1; if (E[i] && A[i] > .15) ring[i] = 1; }
-  const need = slide(back, W, H, 2, 1), under = slide(ring, W, H, 2, 1);
+  const trace = wide ? .06 : .15, back = new Uint8Array(N), ring = new Uint8Array(N); // hidden behind something / just under an edge
+  for (let i = 0; i < N; i++) { if (hid[i] && (O[i] - B[i] > half || (E[i] && A[i] > trace))) back[i] = 1; if (E[i] && A[i] > trace) ring[i] = 1; }
+  const need = slide(back, W, H, wide ? 3 : 2, 1), under = slide(ring, W, H, 2, 1), wire = new Uint8Array(N); for (let i = 0; i < N; i++) if (thin[i] && ring[i]) wire[i] = 1;
+  const rim2 = slide(wire, W, H, 5, 1); for (let i = 0; i < N; i++) if (rim2[i]) under[i] = need[i] = 1; // rods leave a faint outline otherwise
   for (let i = 0; i < N; i++) { if (need[i] && !back[i] && !(E[i] && O[i] - B[i] < half)) need[i] = 0; if (under[i] && !E[i]) under[i] = 0; }
   const fill = mirror(need, B, i => src[i] >= 0 ? src[i] : os[i], 1), low = mirror(under, O, i => os[i], 0);
   /** Reflect a surface across the edge that hides it. Marks pixels whose surface is itself partly hidden, which the AI fill would get wrong. */
@@ -119,7 +121,7 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .4, tau = .07 } 
     }
     solid[c] = on; if (on < 2) for (const k of [...t1, c + gw + 1]) torn[k] = 1;
   }
-  const wide = slide(torn, gw, gh, 1, 1); for (let k = 0; k < fade.length; k++) fade[k] = torn[k] ? 0 : wide[k] ? .5 : 1; // its rim melts away instead of ending in steps
+  const soft = slide(torn, gw, gh, 1, 1); for (let k = 0; k < fade.length; k++) fade[k] = torn[k] ? 0 : soft[k] ? .5 : 1; // its rim melts away instead of ending in steps
   for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) {
     const c = y * gw + x; if (solid[c] === 2 && fade[c] + fade[c + 1] + fade[c + gw] + fade[c + gw + 1] === 4 || !(reachy[c] || reachy[c + 1] || reachy[c + gw] || reachy[c + gw + 1])) continue;
     cell(x, y, i => { if (!E[i] && F[i] - D[i] < .06) { A[i] = 1; F[i] = D[i]; near[i] = 1; } });
@@ -160,6 +162,32 @@ function relax(f, W, H, on, lim, n) {
     f[i] = s / w;
   }
 }
+/** Lamp rods, balusters and table legs: the depth model loses them where they meet a surface. Find each thin upright line, follow it in the photo and give it one depth from end to end. */
+function rods(D, top, px, W, H, T) {
+  const u = W / 1536, m = new Uint8Array(D.length); let found = 0; for (let i = 0; i < m.length; i++) if (D[i] - top[i] > T) m[i] = 1;
+  const far = (i, r, g, b) => Math.abs(px[i * 4] - r) + Math.abs(px[i * 4 + 1] - g) + Math.abs(px[i * 4 + 2] - b), mid = a => a.sort((x, y) => x - y)[a.length >> 1];
+  for (const c of parts(m, W, H)) {
+    let y0 = H, y1 = 0; for (const i of c) { const y = Math.floor(i / W); if (y < y0) y0 = y; if (y > y1) y1 = y; } const n = y1 - y0 + 1; if (n < 44 * u) continue;
+    const w = new Float32Array(n), sx = new Float32Array(n), x0 = new Float32Array(n).fill(1e9), x1 = new Float32Array(n), v = new Float32Array(n);
+    for (const i of c) { const x = i % W, y = (i - x) / W - y0, k = D[i] - top[i]; w[y] += k; sx[y] += k * x; if (x < x0[y]) x0[y] = x; if (x > x1[y]) x1[y] = x; if (D[i] > v[y]) v[y] = D[i]; }
+    const wide = mid([...Array(n).keys()].map(y => x1[y] - x0[y] + 1)); if (wide > 20 * u || n < 3 * wide) continue;
+    const side = Math.round(wide / 2 + 6 * u), P = [], C = [], R = [], G = [], B = [];
+    const look = (y, x) => { // the pixel near x that stands out most from what is beside it
+      const l = y * W + Math.max(0, x - side), q = y * W + Math.min(W - 1, x + side), r = (px[l * 4] + px[q * 4]) / 2, g = (px[l * 4 + 1] + px[q * 4 + 1]) / 2, b = (px[l * 4 + 2] + px[q * 4 + 2]) / 2; let best = -1, at = x;
+      for (let k = Math.max(0, x - 5); k <= Math.min(W - 1, x + 5); k++) { const e = far(y * W + k, r, g, b); if (e > best) { best = e; at = k; } } return [at, best, r, g, b];
+    };
+    for (let y = 0; y < n; y++) { const [x, e] = look(y0 + y, Math.round(sx[y] / w[y])), i = ((y0 + y) * W + x) * 4; P.push([y0 + y, x]); C.push(e); R.push(px[i]); G.push(px[i + 1]); B.push(px[i + 2]); }
+    const con = mid([...C]), cr = mid(R), cg = mid(G), cb = mid(B); if (con < 40) continue;
+    let a = 0, b = 0; for (let pass = 0, L = P; pass < 2; pass++) { // straight line through them, second time without strays
+      let k = 0, my = 0, mx = 0, yy = 0, xy = 0; for (const [y, x] of L) { k++; my += y; mx += x; } my /= k; mx /= k; for (const [y, x] of L) { yy += (y - my) ** 2; xy += (y - my) * (x - mx); } b = xy / yy; a = mx - b * my; if (!pass) L = P.filter(([y, x]) => Math.abs(a + b * y - x) < 5); if (L.length < n * .6) { b = 9; break; } }
+    if (Math.abs(b) > .4) continue;
+    const depth = mid([...v].slice(Math.floor(n * .55))), same = y => { const x = Math.round(a + b * y); if (x < 6 || x > W - 7) return false; const [k] = look(y, x); return Math.abs(k - x) < 5 && far(y * W + k, cr, cg, cb) < Math.max(36, con * .5); };
+    const walk = (y, d) => { let end = y, miss = 0; for (y += d; y >= 0 && y < H; y += d) if (same(y)) { end = y; miss = 0; } else if (++miss > 7) break; return end; };
+    const ya = walk(y0, -1), yb = walk(y1, 1), hw = Math.max(3, Math.min(6, Math.round(wide / 2))), hold = y => { const e = D[Math.min(H - 1, Math.max(0, y)) * W + Math.round(a + b * y)]; return e > depth - .2 && e < depth + .45 ? e : depth; }, va = hold(ya - 7), vb = hold(yb + 7); // what it hangs from, what it holds
+    for (let y = ya; y <= yb; y++) { const x = Math.round(a + b * y), v = va + (vb - va) * (y - ya) / (yb - ya || 1); for (let k = Math.max(0, x - hw); k <= Math.min(W - 1, x + hw); k++) if (D[y * W + k] < v || m[y * W + k]) D[y * W + k] = v; } found++;
+  }
+  return found;
+}
 /** Smooth out the depth model's grain without blurring real edges. */
 function calm(a, w, h) {
   const o = new Float32Array(a.length), R = 2;
@@ -177,9 +205,20 @@ function grow(a, w, h, W, H) {
       o[y * W + x] = (a[y0 * w + x0] * (1 - fx) + a[y0 * w + x1] * fx) * (1 - fy) + (a[y1 * w + x0] * (1 - fx) + a[y1 * w + x1] * fx) * fy; } }
   return o;
 }
-/** Largest (or smallest) value within r, in a square. */
+/** Largest (or smallest) value within r, in a square. Three comparisons per pixel, whatever the size. */
 function slide(a, W, H, r, max) {
-  const C = a.constructor, m = new C(a.length), o = new C(a.length);
-  const go = (s, d, n, len, st, ln) => { for (let l = 0; l < ln; l++) { const b = l * len; for (let x = 0; x < n; x++) { let v = s[b + x * st]; for (let k = Math.max(0, x - r), e = Math.min(n - 1, x + r); k <= e; k++) { const c = s[b + k * st]; if (max ? c > v : c < v) v = c; } d[b + x * st] = v; } } };
-  go(a, m, W, W, 1, H); go(m, o, H, 1, W, W); return o;
+  const C = a.constructor, k = 2 * r + 1, m = new C(a.length), o = new C(a.length), P = W + 2 * r + k, g = new C(P), h = new C(P);
+  for (let y = 0; y < H; y++) { // along rows, edges repeated
+    const b = y * W, at = i => a[b + (i < r ? 0 : i >= W + r ? W - 1 : i - r)], n = W + 2 * r;
+    for (let i = 0; i < n; i++) { const v = at(i), q = i % k ? g[i - 1] : v; g[i] = max ? (v > q ? v : q) : (v < q ? v : q); }
+    for (let i = n - 1; i >= 0; i--) { const v = at(i), q = (i + 1) % k && i < n - 1 ? h[i + 1] : v; h[i] = max ? (v > q ? v : q) : (v < q ? v : q); }
+    for (let x = 0; x < W; x++) { const p = h[x], q = g[x + 2 * r]; m[b + x] = max ? (p > q ? p : q) : (p < q ? p : q); }
+  }
+  const n = H + 2 * r, G = new C(n * W), row = i => (i < r ? 0 : i >= H + r ? H - 1 : i - r) * W, L = new C(W); // down columns, a whole row at a time
+  for (let i = 0; i < n; i++) { const s = row(i), d = i * W, fresh = i % k === 0; for (let x = 0; x < W; x++) { const v = m[s + x]; if (fresh) G[d + x] = v; else { const q = G[d - W + x]; G[d + x] = max ? (v > q ? v : q) : (v < q ? v : q); } } }
+  for (let i = n - 1; i >= 0; i--) {
+    const s = row(i), fresh = (i + 1) % k === 0 || i === n - 1; for (let x = 0; x < W; x++) { const v = m[s + x]; if (fresh) L[x] = v; else { const q = L[x]; L[x] = max ? (v > q ? v : q) : (v < q ? v : q); } }
+    if (i < H) { const d = i * W, e = (i + 2 * r) * W; for (let x = 0; x < W; x++) { const p = L[x], q = G[e + x]; o[d + x] = max ? (p > q ? p : q) : (p < q ? p : q); } }
+  }
+  return o;
 }
