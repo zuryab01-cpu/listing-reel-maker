@@ -1,6 +1,7 @@
-import { Engine, TRANSITION } from './engine.js';
-import * as AI from './ai.js';
-import * as Save from './save.js';
+import { Engine, TRANSITION } from './engine.js?v=5';
+import * as AI from './ai.js?v=5';
+import * as Save from './save.js?v=5';
+import { steady } from './steady.js?v=5';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -16,7 +17,7 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js', { type: 'module' });
+    worker = new Worker('worker.js?v=5', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
@@ -55,7 +56,7 @@ async function addPhotos(blobs, saved) {
       const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
       const p = { id: crypto.randomUUID(), blob: b, w: img.width, h: img.height, idx: photos.length + fresh.length, on: true, room: 'living', move: 'auto', nudge: 0, star: 0, ...saved?.[i], clip: null, thumb: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: .82 })), grade: grade(pixels(img, 160, 110)) };
       p.small = pixels(img, 224, 224); const k = 448 / Math.max(img.width, img.height); p.dw = Math.max(14, Math.round(img.width * k / 14) * 14); p.dh = Math.max(14, Math.round(img.height * k / 14) * 14);
-      img.close(); if (saved?.[i].clip) p.clip = Object.assign(await openClip(saved[i].clip.blob, saved[i].clip.crop), { ai: saved[i].clip.ai });
+      img.close(); for (const k of ['clip', 'spare']) { const c = saved?.[i][k]; p[k] = c ? await openClip(c.blob, c.crop, c.ai, c.true).catch(() => null) : null; }
       if (OUTSIDE.has(p.room) === false && p.score) p.grade.gain = p.grade.wb;
       fresh.push(p);
     } catch { bad++; }
@@ -162,8 +163,9 @@ function layout() {
     const c = sel.clip;
     $('room').value = sel.room; $('move').value = sel.move; $('move').disabled = $('nudge').disabled = !!c; $('nudge').value = sel.nudge * 100; $('tog').textContent = sel.on ? 'Remove' : 'Use it';
     $('cliptext').textContent = !c ? 'This shot is a photo with camera movement. Turn it into real AI video, or add a clip you made somewhere else, like Google Flow.' : c.ai ? 'This shot is AI video. Compare it with the photo: AI can change small details.' : 'This shot uses the clip you added.';
-    $('ai1').textContent = c?.ai ? 'Make it again' : 'Make AI clip'; $('ai1').hidden = !!c && !c.ai; $('ai1').disabled = exporting;
-    $('usephoto').hidden = !c; $('cliplab').hidden = $('prompt').hidden = $('savep').hidden = !!c;
+    $('ai1').textContent = c?.ai || sel.spare ? 'Make it again' : 'Make AI clip'; $('ai1').hidden = !!c && !c.ai; $('ai1').disabled = exporting;
+    if (sel.spare && !c) $('cliptext').textContent = 'The AI wandered away from this photo, so the video uses the photo. You can make it again, or use the AI clip anyway.';
+    $('useclip').hidden = !sel.spare || !!c; $('usephoto').hidden = !c; $('cliplab').hidden = $('prompt').hidden = $('savep').hidden = !!c;
   }
   showAI(); saveSoon();
   pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); deepen(); $('make').disabled = !n || exporting;
@@ -275,20 +277,21 @@ function beatOf(buf) {
 /* ---------- video clips ---------- */
 const live = [];
 /** Open an MP4 as a shot. `crop` picks one room out of a clip that holds several. */
-async function openClip(blob, crop) {
+async function openClip(blob, crop, ai, known) {
   const M = await import('mediabunny'), inp = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS }), tr = await inp.getPrimaryVideoTrack();
   if (!tr || !await tr.canDecode()) throw new Error('This browser can’t open that clip.');
   const t0 = await tr.getFirstTimestamp(), d = await tr.computeDuration() - t0, sink = new M.CanvasSink(tr, { poolSize: 4, ...(crop && { crop }) });
   let it = null, cur, nxt, at = 0, lock = Promise.resolve();
-  const me = { blob, crop, d, ar: (crop?.width ?? tr.displayWidth) / (crop?.height ?? tr.displayHeight), close: () => { const x = it; it = null; return x?.return(); } };
+  const W = crop?.width ?? tr.displayWidth, H = crop?.height ?? tr.displayHeight, me = { blob, crop, ai, d, ar: W / H, close: () => { const x = it; it = null; return x?.return(); } };
   const read = async t => {
     t = clamp(t, 0, d - .005);
     if (!it || t < at - .002 || t > at + 1) { await me.close(); it = sink.canvases(t0 + t); cur = (await it.next()).value; nxt = (await it.next()).value; }
     const i = live.indexOf(me); if (i >= 0) live.splice(i, 1); live.push(me); while (live.length > 3) live.shift().close();
     at = t; while (nxt && nxt.timestamp - t0 <= t + .002) { cur = nxt; nxt = (await it.next()).value; }
-    return cur?.canvas;
+    return cur && { canvas: cur.canvas, t: Math.max(0, cur.timestamp - t0) };
   };
   me.frame = t => lock = lock.then(() => read(t), () => read(t));
+  if (ai) { const k = 128 / Math.max(W, H), w = Math.round(W * k), h = Math.round(H * k); me.true = known || await steady(new M.CanvasSink(tr, { width: w, height: h, fit: 'fill', poolSize: 2, ...(crop && { crop }) }), t0, d, w, h); me.until = me.true.until; }
   return me;
 }
 const BAR = 16, CELL = { '1080x1920': [576, 1024], '1080x1350': [704, 896], '1920x1080': [1024, 576] };
@@ -311,13 +314,13 @@ const aiOn = () => document.querySelector('[name=ai]:checked').value === '1';
 const clock = t => { const d = new Date(t), h = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? h : h + ' tomorrow'; };
 /** Turn photos into AI clips, best rooms first, until they're done or today's free time is gone. Returns a sentence about what happened. */
 async function makeClips(list, prog, seed = 7) {
-  const [cw, ch] = CELL[$('shape').value], across = cw < ch, seconds = clamp(Math.ceil((shotLen() + TRANSITION - .1) * 2) / 2, 2.5, 5), goal = list.length, mine = batch; let done = 0, size = (await AI.settings()).perRun;
+  const [cw, ch] = CELL[$('shape').value], across = cw < ch, seconds = clamp(Math.ceil((shotLen() + TRANSITION - .1) * 2) / 2, 2.5, 5), span = shotLen() + TRANSITION, goal = list.length, mine = batch; let done = 0, missed = 0, size = (await AI.settings())[AI.user() ? 'perRun' : 'perRunGuest'];
   list = [...list].sort((a, b) => b.star - a.star);
   stopAI = new AbortController(); const { signal } = stopAI;
   try {
     while (list.length && !abort && !signal.aborted) {
       if (!share) size = 1; const set = list.slice(0, size), n = set.length, names = set.map(p => ROOMS[p.room]).join(', ');
-      const say = t => prog(`${done ? `${done} of ${goal} AI clips ready. ` : ''}${t}`, (done + .35 * n) / goal);
+      const say = (t, k = .1) => prog(`${done ? `${done} AI clip${done > 1 ? 's' : ''} ready. ` : ''}${t}`, (done + missed + k * n) / goal);
       set.forEach(p => { p.busy = true; }); layout(); say(`Getting ready: ${names}`);
       while (!signal.aborted && set.some(p => !p.depth && !p.nodepth)) { deepen(); await wait(150); }
       if (signal.aborted) break;
@@ -326,11 +329,14 @@ async function makeClips(list, prog, seed = 7) {
       for (let i = 1; i < n; i++) across ? x.fillRect(i * cw - BAR / 2, 0, BAR, H) : x.fillRect(0, i * ch - BAR / 2, W, BAR);
       const rooms = set.map(p => p.room), job = { image: await c.convertToBlob({ type: 'image/jpeg', quality: .95 }), prompt: n > 1 ? AI.promptForSet(rooms, across) : AI.promptFor(rooms[0]), w: W, h: H, minW: cw, minH: ch, seconds, seed };
       try {
-        const v = await AI.makeClip(job, s => say(s.ahead ? `Waiting in line, ${s.ahead} ahead: ${names}` : `Filming ${names}. This takes about a minute.`), signal);
+        const v = await AI.makeClip(job, s => say(s.ahead ? `Waiting in line, ${s.ahead} ahead: ${names}` : `Filming ${names}. This takes about a minute.`, .5), signal);
         if (mine !== batch) return '';
         if (n > 1 && !await barsHeld(v, n, across)) { share = false; continue; }
         const cut = i => { const a = i ? BAR / 2 + 4 : 0, b = i < n - 1 ? BAR / 2 + 4 : 0; return across ? { left: i * cw + a, top: 0, width: cw - a - b, height: ch } : { left: 0, top: i * ch + a, width: cw, height: ch - a - b }; };
-        for (const [i, p] of set.entries()) { p.clip = Object.assign(await openClip(v, n > 1 ? cut(i) : null), { ai: true }); p.on = true; done++; }
+        for (const [i, p] of set.entries()) {
+          const c = await openClip(v, n > 1 ? cut(i) : null, true); if (c.until < span * .5) { p.spare = c; missed++; continue; } // wandered off the photo: keep the photo unless told otherwise
+          p.clip = c; p.spare = null; p.on = true; done++;
+        }
         list = list.slice(n); await save();
       } catch (e) {
         if (signal.aborted) break;
@@ -343,7 +349,7 @@ async function makeClips(list, prog, seed = 7) {
 }
 function showAI() {
   const on = aiOn(), u = AI.user(), till = AI.waitUntil(), left = inUse().filter(p => !p.clip).length, any = photos.some(p => p.on && p.clip);
-  $('ainote').textContent = !on ? 'Photos with camera movement. No waiting and no daily limit.' : till > Date.now() ? `Today’s free AI clips are used. More from ${clock(till)}. Your listing is saved in this browser.` : u ? `Signed in as ${u.name}. Each day includes a few free runs, with up to three rooms in each.` : 'Your best rooms become real video first. Free, but only a few clips a day. A free Hugging Face account gets you more (email only, no card).';
+  $('ainote').textContent = !on ? 'Photos with camera movement. No waiting and no daily limit.' : till > Date.now() ? (u || AI.today().runs ? `Today’s free AI clips are used. More from ${clock(till)}.` : `Someone on your internet connection already used today’s free AI clips. Sign in to get your own, or try again from ${clock(till)}.`) + ' Your listing is saved in this browser.' : u ? `Signed in as ${u.name}. Your best rooms become real video first, up to about 9 a day.` : 'Your best rooms become real video first. Free for about 3 rooms a day, or up to about 9 with a free Hugging Face account (email only, no card).';
   $('signin').hidden = !on; $('signin').textContent = u ? 'Sign out' : 'Get more free clips'; $('onlylab').hidden = !any; if (!any) $('only').checked = false;
   $('make').textContent = on && left && !(till > Date.now()) && !$('only').checked ? 'Make AI video' : 'Make video';
 }
@@ -352,8 +358,8 @@ function showAI() {
 let saveT; const saveSoon = () => { clearTimeout(saveT); if (photos.length) saveT = setTimeout(save, 1500); }, KEPT = ['len', 'per', 'shape', 'look', 'motion', 'trans', 't-addr', 't-city', 't-price', 't-facts', 't-agent', 't-broker', 't-phone'];
 async function save() {
   clearTimeout(saveT); if (!photos.length || sorted < sorting) return; project ??= crypto.randomUUID();
-  const id = project, name = txt('t-addr') || 'Listing from ' + new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
-  try { await Save.put({ id, name, updated: Date.now(), manual, fields: Object.fromEntries(KEPT.map(k => [k, $(k).value])), photos: photos.map(({ id, blob, idx, on, room, move, nudge, star, emb, score, clip }) => ({ id, blob, idx, on, room, move, nudge, star, emb, score, clip: clip && { blob: clip.blob, crop: clip.crop, ai: !!clip.ai } })) }); } catch (e) { console.warn('not saved', e); }
+  const id = project, pack = c => c && { blob: c.blob, crop: c.crop, ai: !!c.ai, true: c.true }, name = txt('t-addr') || 'Listing from ' + new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
+  try { await Save.put({ id, name, updated: Date.now(), manual, fields: Object.fromEntries(KEPT.map(k => [k, $(k).value])), photos: photos.map(({ id, blob, idx, on, room, move, nudge, star, emb, score, clip, spare }) => ({ id, blob, idx, on, room, move, nudge, star, emb, score, clip: pack(clip), spare: pack(spare) })) }); } catch (e) { console.warn('not saved', e); }
 }
 async function openSaved(id) {
   const s = await Save.get(id); if (!s) return; for (const k of KEPT) if (s.fields[k] != null) $(k).value = s.fields[k];
@@ -386,12 +392,12 @@ async function make() {
     while (!abort && inUse().some(p => !p.clip && !p.depth && !p.nodepth)) { deepen(); prog(`Preparing camera movement: ${deepDone} of ${deepNeed}`, deepDone / (deepNeed || 1)); await wait(250); }
     while (busy) await wait(10); build(); audioKey = null;
     const M = await import('mediabunny'), [w, h] = size(), fps = tl.shots.some(s => s.photo.clip && !s.end) ? 24 : 30, N = Math.round(tl.total * fps);
-    if (!window.VideoEncoder || !await M.canEncodeVideo('avc', { width: w, height: h, bitrate: 12e6 })) throw new Error('This browser can’t save MP4 video. Please open this page in Chrome, Edge or Safari.');
+    if (!window.VideoEncoder || !await M.canEncodeVideo('avc', { width: w, height: h, bitrate: 10e6 })) throw new Error('This browser can’t save MP4 video. Please open this page in Chrome, Edge or Safari.');
     prog('Mixing the music', 0); const audio = await mixdown();
     await document.fonts.load('800 40px Manrope').catch(() => { });
     engine.resize(w, h);
     out = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: 'in-memory' }), target: new M.BufferTarget() });
-    const vs = new M.CanvasSource($('cv'), { codec: 'avc', bitrate: 12e6, keyFrameInterval: 2 }); out.addVideoTrack(vs, { frameRate: fps });
+    const vs = new M.CanvasSource($('cv'), { codec: 'avc', bitrate: 10e6, keyFrameInterval: 2 }); out.addVideoTrack(vs, { frameRate: fps });
     let as; if (audio) { if (!await M.canEncodeAudio('aac', { numberOfChannels: 2, sampleRate: 48000, bitrate: 192e3 })) (await import('./vendor/mediabunny-aac-encoder.min.mjs')).registerAacEncoder(); as = new M.AudioBufferSource({ codec: 'aac', bitrate: 192e3 }); out.addAudioTrack(as); }
     await out.start(); if (as) { await as.add(audio); as.close(); }
     const t0 = performance.now(), o = opts();
@@ -475,11 +481,12 @@ $('clip').onchange = async e => {
   const f = e.target.files[0], p = sel; e.target.value = ''; if (!f) return; fail('');
   try { p.clip = await openClip(f); p.on = true; layout(); } catch { fail('That clip couldn’t be opened. Use an MP4 video.'); }
 };
-$('usephoto').onclick = () => { sel.clip.close(); sel.clip = null; layout(); };
+$('usephoto').onclick = () => { sel.clip.close(); if (sel.clip.ai) sel.spare = sel.clip; sel.clip = null; layout(); };
+$('useclip').onclick = () => { sel.clip = sel.spare; sel.clip.until = Math.max(sel.clip.until, Math.min(sel.clip.d, 2.6)); sel.spare = null; sel.on = true; layout(); };
 $('ai1').onclick = async () => {
   const p = sel, old = p.clip; if (exporting) return; stop(); fail(''); abort = false; exporting = true; $('work').hidden = false; $('make').hidden = $('aibox').hidden = true;
   const why = await makeClips([p], (t, v) => { $('wtext').textContent = t; $('wbar').style.width = v * 100 + '%'; }, old ? Math.floor(Math.random() * 1e6) : 7).catch(e => e.message);
-  exporting = false; $('work').hidden = true; $('make').hidden = $('aibox').hidden = false; if (p.clip === old && !abort) fail(why || $('ainote').textContent); pos = (tl.shots.find(s => s.photo === p)?.start ?? 0) + .5; layout();
+  exporting = false; $('work').hidden = true; $('make').hidden = $('aibox').hidden = false; if (p.clip === old && !abort) fail(why || (p.spare ? '' : $('ainote').textContent)); pos = (tl.shots.find(s => s.photo === p)?.start ?? 0) + .5; layout();
 };
 $('nudge').oninput = e => { sel.nudge = e.target.value / 100; if (Math.abs(sel.nudge) < .06) sel.nudge = 0; draw(); saveSoon(); };
 document.querySelectorAll('[name=ai]').forEach(r => { r.onchange = () => { store.set('ai', r.value); showAI(); }; });
@@ -497,7 +504,7 @@ $('pp').onclick = () => playing ? stop() : play();
 $('seek').oninput = e => { if (playing) stop(); pos = e.target.value / 1000 * tl.total; draw(); };
 $('make').onclick = make; $('cancel').onclick = () => { abort = true; stopAI?.abort(); }; $('back').onclick = backToEdit;
 document.querySelectorAll('[data-save]').forEach(i => { if (['t-agent', 't-broker', 't-phone'].includes(i.id)) i.value = store.get(i.id) || ''; i.oninput = () => { if (['t-agent', 't-broker', 't-phone'].includes(i.id)) store.set(i.id, i.value); engine && (engine.textKey = null); build(); audioKey = null; pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); $('count').textContent = `${photos.filter(p => p.on).length} of ${photos.length} photos · ${fmt(tl.total)}`; }; });
-$('restart').onclick = async () => { if (exporting) return; stop(); await save(); batch++; project = null; photos.forEach(p => { URL.revokeObjectURL(p.thumb); p.clip?.close(); }); photos = []; sel = null; manual = false; sorting = sorted = deepNeed = deepDone = 0; aiFail = false; pos = 0; for (const i of ['t-addr', 't-city', 't-price', 't-facts']) $(i).value = ''; $('only').checked = false; backToEdit(); fail(''); showSaved(); $('edit').hidden = $('restart').hidden = true; $('start').hidden = false; $('q').value = ''; };
+$('restart').onclick = async () => { if (exporting) return; stop(); await save(); batch++; project = null; photos.forEach(p => { URL.revokeObjectURL(p.thumb); p.clip?.close(); p.spare?.close(); }); photos = []; sel = null; manual = false; sorting = sorted = deepNeed = deepDone = 0; aiFail = false; pos = 0; for (const i of ['t-addr', 't-city', 't-price', 't-facts']) $(i).value = ''; $('only').checked = false; backToEdit(); fail(''); showSaved(); $('edit').hidden = $('restart').hidden = true; $('start').hidden = false; $('q').value = ''; };
 if (store.get('ai') === '0') document.querySelector('[name=ai][value="0"]').checked = true;
 AI.finishSignIn().then(async r => {
   if (r && window.name === 'hf-signin') { document.body.textContent = r === 'done' ? 'You’re signed in. Close this window and go back to your video.' : r; document.body.style.cssText = 'padding:32px;font-size:18px'; setTimeout(() => window.close(), 300); return; }

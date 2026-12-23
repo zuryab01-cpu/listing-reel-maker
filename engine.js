@@ -1,3 +1,4 @@
+import { lens } from './steady.js?v=5';
 // WebGL2 renderer: moves a virtual camera through each photo using its depth map, and draws AI clips.
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
@@ -206,9 +207,9 @@ export class Engine {
   async drawShot(s, u, i, opt) {
     const gl = this.gl, P = this.shot, asp = this.w / this.h, k = s.photo.clip;
     if (k && !s.end) {
-      const c = await k.frame(Math.max(0, u) * Math.min(s.span, k.d)); if (!c) return;
-      const t = this.upload(c);
-      this.enlarge(t, this.fb[2].f, this.w, this.h, { part: [Math.min(1, asp / k.ar), Math.min(1, k.ar / asp)] });
+      const at = Math.max(0, u) * Math.min(s.span, k.until ?? k.d), c = await k.frame(at); if (!c) return;
+      const t = this.upload(c.canvas), l = lens(k.true, at, c.t);
+      this.enlarge(t, this.fb[2].f, this.w, this.h, { part: [Math.min(1, asp / k.ar) * l.r, Math.min(1, k.ar / asp) * l.r], at: [l.x, l.y] });
       this.sharpen(this.fb[2].t, this.fb[i].f, this.w, this.h, .5); gl.deleteTexture(t); return;
     }
     const e = await this.photo(s.photo, opt.look), cam = camera(s.move, u, e.ar, asp, s.photo.focus || 0, e.dep ? opt.motion : opt.motion * .7, s.photo.nudge || 0);
