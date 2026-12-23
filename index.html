@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Listing Reel Maker: free home tour videos from listing photos</title>
-<meta name="description" content="Turn a home's listing photos into a vertical walkthrough video with camera movement and music. Free, no sign-up, made on your own device.">
+<meta name="description" content="Turn a home's listing photos into a vertical walkthrough video, with real AI video clips and music. Free, no card.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23141414'/><path d='M12 9.5v13l11-6.5z' fill='%23d7f64a'/></svg>">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
@@ -46,7 +46,7 @@ label>input,label>select{margin-top:5px;font-weight:500}
 .drop{display:block;font-weight:500;border:2px dashed #bdbdb7;border-radius:14px;padding:30px 20px;text-align:center;cursor:pointer;font-size:15px}
 .drop b{display:block;font-size:17px}
 .drop:hover,.over .drop{border-color:var(--ink);background:var(--bg)}
-.foot{margin-top:18px;font-size:13px;color:var(--mute)}
+#start>.foot{margin:22px 0 0;font-size:13px;color:var(--mute);max-width:none}
 /* editor */
 #edit{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px;max-width:1320px;margin:0 auto;padding:20px 24px 60px;align-items:start}
 .bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:12px}
@@ -57,12 +57,28 @@ label>input,label>select{margin-top:5px;font-weight:500}
 .ph.off img{opacity:.32;filter:grayscale(1)}
 .ph.sel{outline:3px solid var(--ink);outline-offset:2px}
 .ph.into{box-shadow:-5px 0 0 var(--ink)}
+.ph em{position:absolute;right:7px;top:7px;height:25px;padding:0 8px;border-radius:7px;background:#141414;color:#fff;font:700 12px/25px Manrope,sans-serif}
+.ph.busy img{opacity:.55}
 .ph i{position:absolute;left:7px;top:7px;min-width:25px;height:25px;padding:0 6px;border-radius:7px;background:var(--lime);font:800 13px/25px Manrope,sans-serif;text-align:center}
 .ph span{position:absolute;left:7px;bottom:7px;padding:2px 7px;border-radius:6px;background:rgba(20,20,20,.8);color:#fff;font-size:12px;font-weight:600}
 #one{margin:0 0 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;align-items:end}
 #one .row{display:flex;gap:8px;grid-column:1/-1}
 #clipbox{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding-top:12px;border-top:1px solid var(--line)}
-#clipbox p{flex:1 1 260px}
+#clipbox p{flex:1 1 100%}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg label{display:grid;place-items:center;min-height:44px;cursor:pointer;font-size:14px}
+.seg input{position:absolute;opacity:0;pointer-events:none;margin:0}
+.seg label:has(input:checked){background:var(--ink);color:#fff}
+.seg label:has(input:focus-visible){outline:2px solid var(--ink);outline-offset:-4px}
+#work .row{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+#saved{margin-top:26px}#saved h2{font-size:17px;font-weight:800;margin-bottom:10px}
+#savedlist{display:grid;gap:8px}
+.proj{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:8px 10px 8px 8px}
+.proj .open{flex:1;display:flex;align-items:center;gap:12px;border:0;background:none;text-align:left;cursor:pointer;padding:0;min-height:48px}
+.proj img{width:72px;height:48px;object-fit:cover;border-radius:7px;flex:none}
+.proj span b,.proj small{display:block}.proj small{color:var(--mute);font-size:13px}
+.links{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px;justify-content:center}
+input[type=range]{width:100%;accent-color:#141414;margin:0;height:44px}
 aside{position:sticky;top:16px;display:grid;gap:14px}
 #stage{background:#141414;border-radius:16px;overflow:hidden;position:relative}
 #stage canvas,#stage video{display:block;width:100%;max-height:62vh;object-fit:contain;margin:0 auto}
@@ -79,7 +95,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
 #status{display:grid;gap:8px;margin-bottom:14px}
 .check{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:600;min-height:32px}
 .check input{width:18px;height:18px;accent-color:#141414;margin:0}
-@media(max-width:900px){#edit{grid-template-columns:minmax(0,1fr);padding:14px 14px 50px}aside{display:contents}#stage{order:-3}#work,#make,#dl,#back,#mmsg{order:-2}aside fieldset{order:1}#stage canvas,#stage video{max-height:56vh}}
+@media(max-width:900px){#edit{grid-template-columns:minmax(0,1fr);padding:14px 14px 50px}aside{display:contents}#stage{order:-3}#work,#aibox,#make,#result,#dl,#short,#back,#mmsg{order:-2}aside fieldset:not(#aibox){order:1}#stage canvas,#stage video{max-height:56vh}}
 @media(max-width:520px){header{padding:10px 14px}#addr{grid-template-columns:1fr}#grid{grid-template-columns:repeat(3,1fr);gap:6px}.panel{padding:16px}.ph span{display:none}}
 @media(prefers-reduced-motion:no-preference){.btn,.drop{transition:border-color .15s,background .15s}}
 </style>
@@ -92,7 +108,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
 
 <main id="start">
   <h1>Turn listing photos into a walkthrough video</h1>
-  <p>Add a home’s photos. It sorts the rooms, moves the camera through each one, adds music and gives you a vertical video to post. Free, no account.</p>
+  <p>Add a home’s photos. It sorts the rooms, turns the best ones into real AI video, adds music and gives you a vertical reel to post. Free, no card.</p>
   <div class="panel">
     <form id="find">
       <label for="q">Property address or Zillow link</label>
@@ -108,8 +124,10 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
     </form>
     <div class="or">or</div>
     <label class="drop"><input type="file" id="files" accept="image/*" multiple hidden><b>Choose photos</b>or drop them here. 10 to 60 works best.</label>
+    <div class="links"><button class="btn sm" id="sample" type="button">Try it with a sample home</button></div>
   </div>
-  <p class="foot">Your photos stay on your device. Use photos you have permission to use: listing photos usually belong to the photographer or brokerage.</p>
+  <section id="saved" hidden><h2>Your listings</h2><div id="savedlist"></div></section>
+  <p class="foot">Only the photos you turn into AI clips leave your device: they go to a free Hugging Face computer that makes the clip. Everything else happens in this browser. Use photos you have permission to use; listing photos usually belong to the photographer or brokerage.</p>
 </main>
 
 <main id="edit" hidden>
@@ -120,9 +138,10 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
       <label class="btn sm">Add photos<input type="file" id="more" accept="image/*" multiple hidden></label></div>
     <div id="one" class="panel" hidden>
       <label>Room<select id="room"></select></label>
-      <label>Camera<select id="move"><option value="auto">Automatic</option><option value="push">Walk forward</option><option value="right">Glide right</option><option value="left">Glide left</option><option value="rise">Rise up</option><option value="pull">Step back</option></select></label>
+      <label>Camera<select id="move"><option value="auto">Automatic</option><option value="push">Walk forward</option><option value="right">Turn right</option><option value="left">Turn left</option><option value="rise">Rise up</option><option value="pull">Step back</option></select></label>
+      <label>Slide the view left or right<input type="range" id="nudge" min="-100" max="100" value="0"></label>
       <div class="row"><button class="btn sm" id="prev">Earlier</button><button class="btn sm" id="next">Later</button><button class="btn sm" id="tog">Remove</button></div>
-      <div id="clipbox"><p class="small mute" id="cliptext"></p><button class="btn sm" id="prompt">Copy AI prompt</button><button class="btn sm" id="savep">Save this photo</button><label class="btn sm" id="cliplab"><span>Add AI clip</span><input type="file" id="clip" accept="video/mp4,video/quicktime,video/webm" hidden></label></div>
+      <div id="clipbox"><p class="small mute" id="cliptext"></p><button class="btn sm main" id="ai1">Make AI clip</button><button class="btn sm" id="usephoto" hidden>Use the photo instead</button><label class="btn sm" id="cliplab"><span>Add my own clip</span><input type="file" id="clip" accept="video/mp4,video/quicktime,video/webm" hidden></label><button class="btn sm" id="prompt">Copy AI prompt</button><button class="btn sm" id="savep">Save this photo</button></div>
     </div>
     <div id="grid"></div>
     <p class="small mute" style="margin-top:12px">Tap a photo to change it. Drag to reorder on a computer.</p>
@@ -130,14 +149,22 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
   <aside>
     <div id="stage"><canvas id="cv" width="540" height="960"></canvas><video id="done" controls playsinline hidden></video>
       <div class="play" id="play"><button id="pp" aria-label="Play preview"><svg viewBox="0 0 18 18"><path id="pi" d="M4 2v14l12-7z"/></svg></button><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><output id="time">0:00</output></div></div>
-    <div id="work" class="panel" hidden><p id="wtext" style="margin-bottom:8px;font-weight:700"></p><div class="meter"><b id="wbar"></b></div><button class="btn sm" id="cancel" style="margin-top:12px">Cancel</button></div>
+    <div id="work" class="panel" role="status" hidden><p id="wtext" style="margin-bottom:8px;font-weight:700"></p><div class="meter"><b id="wbar"></b></div><div class="row"><button class="btn sm" id="skip" hidden>Finish without more AI</button><button class="btn sm" id="cancel">Cancel</button></div></div>
+    <fieldset class="panel" id="aibox"><legend>How the shots move</legend>
+      <div class="seg"><label><input type="radio" name="ai" value="1" checked>AI video</label><label><input type="radio" name="ai" value="0">Photo movement</label></div>
+      <p class="small mute" id="ainote"></p>
+      <label class="check" id="onlylab" hidden><input type="checkbox" id="only">Use only the AI shots</label>
+      <button class="btn sm" id="signin">Get more free clips</button>
+    </fieldset>
     <button class="btn go" id="make">Make video</button>
     <a class="btn go" id="dl" hidden>Download video</a>
+    <p id="result" class="small" hidden></p>
+    <button class="btn" id="short" hidden></button>
     <button class="btn" id="back" hidden>Back to editing</button>
     <p id="mmsg" class="small err" role="alert" hidden></p>
     <fieldset class="panel"><legend>Video</legend>
       <div class="two"><label>Length<select id="len"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60" selected>1 minute</option><option value="90">1½ minutes</option></select></label>
-      <label>Each photo<select id="per"><option value="2">2 seconds</option><option value="3" selected>3 seconds</option><option value="4">4 seconds</option></select></label>
+      <label>Each photo<select id="per"><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="4" selected>4 seconds</option></select></label>
       <label>Shape<select id="shape"><option value="1080x1920">Reel 9:16</option><option value="1080x1350">Post 4:5</option><option value="1920x1080">YouTube 16:9</option></select></label>
       <label>Photo look<select id="look"><option value="natural">Enhanced</option><option value="bright">Brighter</option><option value="off">Original</option></select></label>
       <label>Movement<select id="motion"><option value=".6">Gentle</option><option value="1" selected>Normal</option><option value="1.35">Strong</option></select></label>
@@ -151,6 +178,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
       <label>City<input type="text" id="t-city" data-save></label>
       <div class="two"><label>Price<input type="text" id="t-price" data-save></label><label>Beds, baths, size<input type="text" id="t-facts" data-save placeholder="4 bed · 2 bath"></label></div>
       <label class="check"><input type="checkbox" id="t-rooms">Show room names</label>
+      <label class="check"><input type="checkbox" id="t-ai" checked>Say when shots are AI-made</label>
       <label>Agent name<input type="text" id="t-agent" data-save></label>
       <div class="two"><label>Brokerage<input type="text" id="t-broker" data-save></label><label>Phone<input type="tel" id="t-phone" data-save></label></div>
       <p class="small mute">Agent details appear on a closing card. Leave them empty to skip it.</p>
