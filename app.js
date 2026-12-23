@@ -1,4 +1,6 @@
 import { Engine, TRANSITION } from './engine.js';
+import * as AI from './ai.js';
+import * as Save from './save.js';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -8,7 +10,7 @@ const WORTH = { front: 1.2, entry: .8, living: 1.1, dining: .8, kitchen: 1.15, o
 const OUTSIDE = new Set(['front', 'back', 'pool', 'aerial', 'garage']);
 const MUSIC = { 'open-house': { bpm: 120, loop: 48, from: 4 }, 'golden-hour': { bpm: 92, loop: 41.73913832, from: 0 }, 'estate': { bpm: 76, loop: 37.89473923, from: 0 } };
 
-let photos = [], sel = null, manual = false, tl = { shots: [], total: 0 }, engine, song = null, playing = false, pos = 0, exporting = false, batch = 0;
+let project = null, photos = [], sel = null, manual = false, tl = { shots: [], total: 0 }, engine, song = null, playing = false, pos = 0, exporting = false, batch = 0;
 
 /* ---------- AI worker ---------- */
 let worker, seq = 0; const waits = new Map(), dl = {};
@@ -44,16 +46,18 @@ function grade(px) {
   const lo = clamp(o[Math.floor(n * .005)] * .85, 0, .07), hi = clamp(o[Math.floor(n * .995)], .8, 1);
   return { lo, hi, gamma: clamp(Math.log(.54) / Math.log(clamp((mean - lo) / (hi - lo), .05, .95)), .82, 1.06), wb: s.map(x => clamp(1 + (avg / (x || 1) - 1) * .45, .94, 1.06)), gain: [1, 1, 1] };
 }
-async function addPhotos(blobs) {
+async function addPhotos(blobs, saved) {
   const mine = batch, fresh = []; let bad = 0;
-  for (const b of blobs) {
+  for (const [i, b] of blobs.entries()) {
     try {
       const img = await createImageBitmap(b); if (Math.min(img.width, img.height) < 200) { img.close(); bad++; continue; }
       const w = 360, h = Math.round(360 * img.height / img.width), c = new OffscreenCanvas(w, h);
       const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
-      const p = { id: crypto.randomUUID(), blob: b, w: img.width, h: img.height, idx: photos.length + fresh.length, on: true, room: 'living', move: 'auto', thumb: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: .82 })), grade: grade(pixels(img, 160, 110)) };
+      const p = { id: crypto.randomUUID(), blob: b, w: img.width, h: img.height, idx: photos.length + fresh.length, on: true, room: 'living', move: 'auto', nudge: 0, star: 0, ...saved?.[i], clip: null, thumb: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: .82 })), grade: grade(pixels(img, 160, 110)) };
       p.small = pixels(img, 224, 224); const k = 448 / Math.max(img.width, img.height); p.dw = Math.max(14, Math.round(img.width * k / 14) * 14); p.dh = Math.max(14, Math.round(img.height * k / 14) * 14);
-      img.close(); fresh.push(p);
+      img.close(); if (saved?.[i].clip) p.clip = Object.assign(await openClip(saved[i].clip.blob, saved[i].clip.crop), { ai: saved[i].clip.ai });
+      if (OUTSIDE.has(p.room) === false && p.score) p.grade.gain = p.grade.wb;
+      fresh.push(p);
     } catch { bad++; }
     if (mine !== batch) return;
   }
@@ -61,14 +65,16 @@ async function addPhotos(blobs) {
   photos.push(...fresh);
   $('start').hidden = true; $('edit').hidden = false; $('restart').hidden = false;
   try { engine ??= new Engine($('cv')); } catch (e) { fail(e.message); $('make').disabled = true; return; }
-  if (photos.length > fresh.length) manual = true; else autoPick();
-  sorting += fresh.length; status(); layout();
-  await Promise.all(fresh.map(async p => {
+  const todo = fresh.filter(p => !p.score);
+  if (!saved) { if (photos.length > fresh.length) manual = true; else autoPick(); }
+  sorting += todo.length; status(); layout();
+  if (!todo.length) return;
+  await Promise.all(todo.map(async p => {
     try { const r = await ask('classify', { px: p.small, w: 224, h: 224 }); p.small = null; p.emb = r.emb; p.score = r.score; } catch { aiFail = true; }
     if (mine === batch) { sorted++; status(); }
   }));
   if (mine !== batch) return;
-  label(fresh); if (!manual) autoPick(); layout();
+  label(todo); if (!manual) autoPick(); layout();
 }
 /** Turn raw scores into rooms; neighbours in the listing order usually show the same room. */
 function label(list) {
@@ -100,7 +106,7 @@ function autoPick() {
     });
     const p = left.splice(bi, 1)[0]; got.push(p); n[p.room] = (n[p.room] || 0) + 1;
   }
-  for (const p of photos) p.on = got.includes(p);
+  for (const p of photos) { const i = got.indexOf(p); p.on = i >= 0; p.star = i < 0 ? 0 : 100 - i; }
   tidy(first); manual = false;
 }
 function tidy(first) {
@@ -112,8 +118,9 @@ function tidy(first) {
 }
 
 /* ---------- timeline ---------- */
+const inUse = () => { const on = photos.filter(p => p.on); return $('only').checked && on.some(p => p.clip) ? on.filter(p => p.clip) : on; };
 function build() {
-  const on = photos.filter(p => p.on), d = shotLen(), shots = []; let t = 0, side = 1, inside = 0;
+  const on = inUse(), d = shotLen(), shots = []; let t = 0, side = 1, inside = 0;
   on.forEach((p, i) => {
     let mv = p.move;
     if (mv === 'auto') {
@@ -121,7 +128,7 @@ function build() {
       else if (p.room === 'front') mv = i ? 'push' : 'rise';
       else if (p.room === 'aerial') mv = 'pull';
       else if (p.room === 'entry' || p.room === 'bath' || p.room === 'closet') mv = 'push';
-      else { inside++; mv = inside % 3 === 0 ? 'push' : (side = -side) > 0 ? 'left' : 'right'; }
+      else { inside++; mv = inside % 3 === 1 ? 'push' : (side = -side) > 0 ? 'left' : 'right'; }
     }
     const prev = shots[i - 1], mode = $('trans').value === 'fade' ? 2 : prev && prev.photo.room === p.room ? 1 : 0;
     shots.push({ photo: p, move: mv, start: t, dur: d, span: d + (i ? TRANSITION : 0), mode, dir: mv === 'left' ? -1 : 1 }); t += d;
@@ -132,15 +139,16 @@ function build() {
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 function layout() {
   build(); audioKey = null; if (playing) stop();
-  const n = photos.filter(p => p.on).length;
+  const n = inUse().length;
   $('count').textContent = `${n} of ${photos.length} photos · ${fmt(tl.total)}`;
-  let k = 0; const g = $('grid');
+  let k = 0; const g = $('grid'), use = new Set(inUse());
   g.replaceChildren(...photos.map(p => {
-    const b = document.createElement('button'); b.className = 'ph' + (p.on ? '' : ' off') + (p === sel ? ' sel' : ''); b.draggable = true;
+    const b = document.createElement('button'); b.className = 'ph' + (use.has(p) ? '' : ' off') + (p.busy ? ' busy' : '') + (p === sel ? ' sel' : ''); b.draggable = true;
     b.setAttribute('aria-label', `${ROOMS[p.room]}, ${p.on ? 'in the video' : 'not used'}`);
     const im = new Image(); im.src = p.thumb; im.alt = ''; im.draggable = false; b.append(im);
-    if (p.on) { const i = document.createElement('i'); i.textContent = ++k; b.append(i); }
-    const s = document.createElement('span'); s.textContent = (p.clip ? 'AI clip · ' : '') + ROOMS[p.room]; b.append(s);
+    if (use.has(p)) { const i = document.createElement('i'); i.textContent = ++k; b.append(i); }
+    if (p.clip || p.busy) { const e = document.createElement('em'); e.textContent = p.busy ? 'Making…' : p.clip.ai ? 'AI' : 'Clip'; b.append(e); }
+    const s = document.createElement('span'); s.textContent = ROOMS[p.room]; b.append(s);
     b.onclick = () => { sel = sel === p ? null : p; if (sel?.on) pos = (tl.shots.find(s => s.photo === p)?.start ?? 0) + 1; layout(); if (sel) $('one').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); };
     b.ondragstart = e => { drag = p; e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', ''); };
     b.ondragover = e => { if (drag) { e.preventDefault(); b.classList.add('into'); } };
@@ -151,21 +159,24 @@ function layout() {
   }));
   $('one').hidden = !sel;
   if (sel) {
-    $('room').value = sel.room; $('move').value = sel.move; $('move').disabled = !!sel.clip; $('tog').textContent = sel.on ? 'Remove' : 'Use it';
-    $('cliptext').textContent = sel.clip ? 'This shot uses your AI clip instead of the photo.' : 'Want a fan spinning or a fire burning? Make a clip of this photo in Google Flow or Meta AI, then add it here.';
-    $('cliplab').firstElementChild.textContent = sel.clip ? 'Remove AI clip' : 'Add AI clip'; $('prompt').hidden = $('savep').hidden = !!sel.clip;
+    const c = sel.clip;
+    $('room').value = sel.room; $('move').value = sel.move; $('move').disabled = $('nudge').disabled = !!c; $('nudge').value = sel.nudge * 100; $('tog').textContent = sel.on ? 'Remove' : 'Use it';
+    $('cliptext').textContent = !c ? 'This shot is a photo with camera movement. Turn it into real AI video, or add a clip you made somewhere else, like Google Flow.' : c.ai ? 'This shot is AI video. Compare it with the photo: AI can change small details.' : 'This shot uses the clip you added.';
+    $('ai1').textContent = c?.ai ? 'Make it again' : 'Make AI clip'; $('ai1').hidden = !!c && !c.ai; $('ai1').disabled = exporting;
+    $('usephoto').hidden = !c; $('cliplab').hidden = $('prompt').hidden = $('savep').hidden = !!c;
   }
+  showAI(); saveSoon();
   pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); deepen(); $('make').disabled = !n || exporting;
 }
 let drag = null;
 
 /* ---------- depth ---------- */
-let deep = false;
+let deep = false; const flatNow = p => p.on && (!p.clip || p.busy) && !p.depth && !p.nodepth;
 async function deepen() {
   deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.depth || p.nodepth)).length; status();
   if (deep || sorted < sorting) return; deep = true;
   const mine = batch;
-  for (let p; mine === batch && (p = photos.find(p => p.on && !p.clip && !p.depth && !p.nodepth));) {
+  for (let p; mine === batch && (p = photos.filter(flatNow).sort((a, b) => !!b.busy - !!a.busy || b.star - a.star)[0]);) {
     try {
       const img = await createImageBitmap(p.blob), px = pixels(img, p.dw, p.dh); img.close();
       const d = p.depth = await ask('depth', { px, w: p.dw, h: p.dh });
@@ -179,7 +190,8 @@ async function deepen() {
 }
 
 /* ---------- text overlay ---------- */
-const txt = i => $(i).value.trim();
+const txt = i => $(i).value.trim(), NOTE = 'Some shots are AI-generated from the listing photos';
+const aiNote = () => $('t-ai').checked && tl.shots.some(s => s.photo.clip?.ai && !s.end);
 const overlay = {
   c: document.createElement('canvas'),
   state(t) {
@@ -187,6 +199,7 @@ const overlay = {
     if (end && t > end.start - .1) return { k: 'end', a: clamp((t - end.start + .1) / .5, 0, 1) };
     const until = first.dur >= 2.4 ? first.dur - .3 : Math.min(first.dur * 2 - .3, tl.total);
     if (t < until && ['t-addr', 't-city', 't-price', 't-facts'].some(txt)) return { k: 'intro', a: Math.min(clamp((t - .15) / .5, 0, 1), clamp((until - t) / .35, 0, 1)) };
+    if (!end && aiNote() && t > tl.total - 2.6) return { k: 'note', a: clamp((t - tl.total + 2.6) / .4, 0, 1) };
     if ($('t-rooms').checked) { const s = S.find(s => t < s.start + s.dur); if (s && !s.end) return { k: 'room:' + ROOMS[s.photo.room], a: Math.min(clamp((t - s.start) / .3, 0, 1), clamp((s.start + s.dur - TRANSITION - t) / .25, 0, 1)) }; }
     return null;
   },
@@ -209,8 +222,9 @@ const overlay = {
     } else if (k === 'end') {
       const y = h * .48 + slide; line(txt('t-agent') || txt('t-broker'), 88, 800, y, 'center');
       if (txt('t-agent')) line(txt('t-broker'), 56, 600, y + 86 * u, 'center');
-      line(txt('t-phone'), 66, 700, y + 196 * u, 'center');
-    } else line(k.slice(5), 58, 700, h * (h > w ? .74 : .88) + slide);
+      line(txt('t-phone'), 66, 700, y + 196 * u, 'center'); if (aiNote()) line(NOTE, 34, 600, h * .9, 'center');
+    } else if (k === 'note') line(NOTE, 34, 600, h * (h > w ? .80 : .92), 'center');
+    else line(k.slice(5), 58, 700, h * (h > w ? .74 : .88) + slide);
     return c;
   }
 };
@@ -258,18 +272,120 @@ function beatOf(buf) {
   return { beat: lag * hop / sr, first: bo * hop / sr };
 }
 
+/* ---------- video clips ---------- */
+const live = [];
+/** Open an MP4 as a shot. `crop` picks one room out of a clip that holds several. */
+async function openClip(blob, crop) {
+  const M = await import('mediabunny'), inp = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS }), tr = await inp.getPrimaryVideoTrack();
+  if (!tr || !await tr.canDecode()) throw new Error('This browser can’t open that clip.');
+  const t0 = await tr.getFirstTimestamp(), d = await tr.computeDuration() - t0, sink = new M.CanvasSink(tr, { poolSize: 4, ...(crop && { crop }) });
+  let it = null, cur, nxt, at = 0, lock = Promise.resolve();
+  const me = { blob, crop, d, ar: (crop?.width ?? tr.displayWidth) / (crop?.height ?? tr.displayHeight), close: () => { const x = it; it = null; return x?.return(); } };
+  const read = async t => {
+    t = clamp(t, 0, d - .005);
+    if (!it || t < at - .002 || t > at + 1) { await me.close(); it = sink.canvases(t0 + t); cur = (await it.next()).value; nxt = (await it.next()).value; }
+    const i = live.indexOf(me); if (i >= 0) live.splice(i, 1); live.push(me); while (live.length > 3) live.shift().close();
+    at = t; while (nxt && nxt.timestamp - t0 <= t + .002) { cur = nxt; nxt = (await it.next()).value; }
+    return cur?.canvas;
+  };
+  me.frame = t => lock = lock.then(() => read(t), () => read(t));
+  return me;
+}
+const BAR = 16, CELL = { '1080x1920': [576, 1024], '1080x1350': [704, 896], '1920x1080': [1024, 576] };
+/** A shared clip is only usable if the black lines between the rooms never moved. */
+async function barsHeld(blob, n, across) {
+  const M = await import('mediabunny'), inp = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS }), tr = await inp.getPrimaryVideoTrack(), t0 = await tr.getFirstTimestamp(), d = await tr.computeDuration() - t0;
+  const k = 4, w = Math.round(tr.displayWidth / k), h = Math.round(tr.displayHeight / k), sink = new M.CanvasSink(tr, { width: w, height: h, fit: 'fill', poolSize: 2 });
+  for (const q of [0, .25, .5, .75, .97]) {
+    const c = (await sink.getCanvas(t0 + d * q))?.canvas; if (!c) return false; const x = c.getContext('2d');
+    for (let i = 1; i < n; i++) {
+      const at = Math.round((across ? w : h) * i / n) - 1, px = (across ? x.getImageData(at, 0, 2, h) : x.getImageData(0, at, w, 2)).data;
+      let s = 0; for (let j = 0; j < px.length; j += 4) s += px[j] + px[j + 1] + px[j + 2]; if (s / (px.length / 4 * 3) > 46) return false;
+    }
+  }
+  return true;
+}
+
+let stopAI = null, share = true;
+const aiOn = () => document.querySelector('[name=ai]:checked').value === '1';
+const clock = t => { const d = new Date(t), h = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? h : h + ' tomorrow'; };
+/** Turn photos into AI clips, best rooms first, until they're done or today's free time is gone. Returns a sentence about what happened. */
+async function makeClips(list, prog, seed = 7) {
+  const [cw, ch] = CELL[$('shape').value], across = cw < ch, seconds = clamp(Math.ceil((shotLen() + TRANSITION - .1) * 2) / 2, 2.5, 5), goal = list.length, mine = batch; let done = 0, size = (await AI.settings()).perRun;
+  list = [...list].sort((a, b) => b.star - a.star);
+  stopAI = new AbortController(); const { signal } = stopAI;
+  try {
+    while (list.length && !abort && !signal.aborted) {
+      if (!share) size = 1; const set = list.slice(0, size), n = set.length, names = set.map(p => ROOMS[p.room]).join(', ');
+      const say = t => prog(`${done ? `${done} of ${goal} AI clips ready. ` : ''}${t}`, (done + .35 * n) / goal);
+      set.forEach(p => { p.busy = true; }); layout(); say(`Getting ready: ${names}`);
+      while (!signal.aborted && set.some(p => !p.depth && !p.nodepth)) { deepen(); await wait(150); }
+      if (signal.aborted) break;
+      const W = across ? cw * n : cw, H = across ? ch : ch * n, c = new OffscreenCanvas(W, H), x = c.getContext('2d');
+      for (const [i, p] of set.entries()) { const b = await engine.still(p, cw, ch, $('look').value); x.drawImage(b, across ? i * cw : 0, across ? 0 : i * ch); b.close(); }
+      for (let i = 1; i < n; i++) across ? x.fillRect(i * cw - BAR / 2, 0, BAR, H) : x.fillRect(0, i * ch - BAR / 2, W, BAR);
+      const rooms = set.map(p => p.room), job = { image: await c.convertToBlob({ type: 'image/jpeg', quality: .95 }), prompt: n > 1 ? AI.promptForSet(rooms, across) : AI.promptFor(rooms[0]), w: W, h: H, minW: cw, minH: ch, seconds, seed };
+      try {
+        const v = await AI.makeClip(job, s => say(s.ahead ? `Waiting in line, ${s.ahead} ahead: ${names}` : `Filming ${names}. This takes about a minute.`), signal);
+        if (mine !== batch) return '';
+        if (n > 1 && !await barsHeld(v, n, across)) { share = false; continue; }
+        const cut = i => { const a = i ? BAR / 2 + 4 : 0, b = i < n - 1 ? BAR / 2 + 4 : 0; return across ? { left: i * cw + a, top: 0, width: cw - a - b, height: ch } : { left: 0, top: i * ch + a, width: cw, height: ch - a - b }; };
+        for (const [i, p] of set.entries()) { p.clip = Object.assign(await openClip(v, n > 1 ? cut(i) : null), { ai: true }); p.on = true; done++; }
+        list = list.slice(n); await save();
+      } catch (e) {
+        if (signal.aborted) break;
+        if (e instanceof AI.OutOfTime) { let m = n; while (m > 1 && AI.cost(across ? cw * m : cw, across ? ch : ch * m, seconds) > e.left) m--; if (!e.runs && m < n && AI.cost(across ? cw * m : cw, across ? ch : ch * m, seconds) <= e.left) { size = m; continue; } return ''; }
+        console.error(e); return e.message;
+      } finally { set.forEach(p => { p.busy = false; }); layout(); }
+    }
+    return '';
+  } finally { stopAI = null; photos.forEach(p => { p.busy = false; }); }
+}
+function showAI() {
+  const on = aiOn(), u = AI.user(), till = AI.waitUntil(), left = inUse().filter(p => !p.clip).length, any = photos.some(p => p.on && p.clip);
+  $('ainote').textContent = !on ? 'Photos with camera movement. No waiting and no daily limit.' : till > Date.now() ? `Today’s free AI clips are used. More from ${clock(till)}. Your listing is saved in this browser.` : u ? `Signed in as ${u.name}. Each day includes a few free runs, with up to three rooms in each.` : 'Your best rooms become real video first. Free, but only a few clips a day. A free Hugging Face account gets you more (email only, no card).';
+  $('signin').hidden = !on; $('signin').textContent = u ? 'Sign out' : 'Get more free clips'; $('onlylab').hidden = !any; if (!any) $('only').checked = false;
+  $('make').textContent = on && left && !(till > Date.now()) && !$('only').checked ? 'Make AI video' : 'Make video';
+}
+
+/* ---------- saving in this browser ---------- */
+let saveT; const saveSoon = () => { clearTimeout(saveT); if (photos.length) saveT = setTimeout(save, 1500); }, KEPT = ['len', 'per', 'shape', 'look', 'motion', 'trans', 't-addr', 't-city', 't-price', 't-facts', 't-agent', 't-broker', 't-phone'];
+async function save() {
+  clearTimeout(saveT); if (!photos.length || sorted < sorting) return; project ??= crypto.randomUUID();
+  const id = project, name = txt('t-addr') || 'Listing from ' + new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
+  try { await Save.put({ id, name, updated: Date.now(), manual, fields: Object.fromEntries(KEPT.map(k => [k, $(k).value])), photos: photos.map(({ id, blob, idx, on, room, move, nudge, star, emb, score, clip }) => ({ id, blob, idx, on, room, move, nudge, star, emb, score, clip: clip && { blob: clip.blob, crop: clip.crop, ai: !!clip.ai } })) }); } catch (e) { console.warn('not saved', e); }
+}
+async function openSaved(id) {
+  const s = await Save.get(id); if (!s) return; for (const k of KEPT) if (s.fields[k] != null) $(k).value = s.fields[k];
+  project = s.id; manual = true; await addPhotos(s.photos.map(p => p.blob), s.photos); manual = s.manual;
+}
+async function showSaved() {
+  const l = await Save.all(); $('saved').hidden = !l.length;
+  $('savedlist').replaceChildren(...l.map(p => {
+    const row = document.createElement('div'), b = document.createElement('button'), x = document.createElement('button'), im = new Image(), t = document.createElement('span'), n = document.createElement('b'), m = document.createElement('small');
+    row.className = 'proj'; b.className = 'open'; x.className = 'btn sm'; if (p.thumb) { im.src = URL.createObjectURL(p.thumb); im.onload = () => URL.revokeObjectURL(im.src); } im.alt = '';
+    n.textContent = p.name; m.textContent = `${p.photos} photos` + (p.clips ? `, ${p.clips} AI clip${p.clips > 1 ? 's' : ''}` : ''); t.append(n, m); b.append(im, t); x.textContent = 'Delete';
+    b.onclick = () => openSaved(p.id); x.onclick = async () => { if (x.dataset.sure) { await Save.remove(p.id); showSaved(); } else { x.dataset.sure = 1; x.textContent = 'Sure?'; setTimeout(() => { delete x.dataset.sure; x.textContent = 'Delete'; }, 3000); } };
+    row.append(b, x); return row;
+  }));
+}
+
 /* ---------- export ---------- */
 let abort = false, lastUrl;
 function fail(m) { $('mmsg').textContent = m; $('mmsg').hidden = !m; }
 const wait = ms => new Promise(r => setTimeout(r, ms));
 async function make() {
-  stop(); fail(''); abort = false; exporting = true; $('make').disabled = true; $('work').hidden = false; $('make').hidden = true; $('play').hidden = true;
+  stop(); fail(''); abort = false; exporting = true; $('make').disabled = true; $('work').hidden = false; $('make').hidden = $('aibox').hidden = true; $('play').hidden = true;
   const prog = (t, v) => { $('wtext').textContent = t; $('wbar').style.width = v * 100 + '%'; };
-  let out;
+  let out, trouble = '';
   try {
-    while (!abort && (sorted < sorting || photos.some(p => p.on && !p.clip && !p.depth && !p.nodepth))) { deepen(); prog(`Preparing camera movement: ${deepDone} of ${deepNeed}`, deepDone / (deepNeed || 1)); await wait(250); }
-    while (busy) await wait(10);
-    const M = await import('mediabunny'), [w, h] = size(), fps = 30, N = Math.round(tl.total * fps);
+    while (!abort && sorted < sorting) { prog(`Recognizing rooms: ${sorted} of ${sorting}`, sorted / (sorting || 1)); await wait(200); }
+    const want = inUse().filter(p => !p.clip);
+    if (aiOn() && want.length && !$('only').checked && !(AI.waitUntil() > Date.now())) { $('skip').hidden = false; trouble = await makeClips(want, prog); $('skip').hidden = true; }
+    if (abort) throw 0;
+    while (!abort && inUse().some(p => !p.clip && !p.depth && !p.nodepth)) { deepen(); prog(`Preparing camera movement: ${deepDone} of ${deepNeed}`, deepDone / (deepNeed || 1)); await wait(250); }
+    while (busy) await wait(10); build(); audioKey = null;
+    const M = await import('mediabunny'), [w, h] = size(), fps = tl.shots.some(s => s.photo.clip && !s.end) ? 24 : 30, N = Math.round(tl.total * fps);
     if (!window.VideoEncoder || !await M.canEncodeVideo('avc', { width: w, height: h, bitrate: 12e6 })) throw new Error('This browser can’t save MP4 video. Please open this page in Chrome, Edge or Safari.');
     prog('Mixing the music', 0); const audio = await mixdown();
     await document.fonts.load('800 40px Manrope').catch(() => { });
@@ -288,10 +404,13 @@ async function make() {
     const file = new Blob([out.target.buffer], { type: 'video/mp4' }); if (lastUrl) URL.revokeObjectURL(lastUrl); lastUrl = URL.createObjectURL(file);
     $('done').src = lastUrl; $('done').hidden = false; $('cv').hidden = true; $('dl').href = lastUrl;
     $('dl').download = (txt('t-addr') || 'listing').replace(/[^\p{L}\d]+/gu, '-').replace(/^-|-$/g, '') + '-reel.mp4'; $('dl').hidden = $('back').hidden = false; window.lastVideo = file;
+    const ai = tl.shots.filter(s => s.photo.clip?.ai && !s.end).length, all = tl.shots.filter(s => !s.end).length, till = AI.waitUntil();
+    $('result').hidden = !aiOn(); $('result').textContent = trouble ? trouble + (ai ? '' : ' This video uses camera movement instead.') : `${ai} of ${all} shots are AI video.` + (ai ? ' Check them before you post: AI can change small details. To swap one, go back and tap its photo.' : '') + (ai < all && till > Date.now() ? ` You can add more from ${clock(till)}; this listing is saved in your browser.` : '');
+    $('short').hidden = !(ai >= 3 && ai < all); $('short').textContent = `${Math.round(ai * shotLen() + (hasEnd() ? END : 0))}-second version, AI shots only`;
   } catch (e) { if (e !== 0) { console.error(e); fail(e.message || 'Something went wrong while making the video. Please try again.'); } try { await out?.cancel(); } catch { } backToEdit(); }
-  finally { exporting = false; $('work').hidden = true; $('make').disabled = false; engine.textKey = null; if (!$('cv').hidden) draw(); }
+  finally { exporting = false; $('work').hidden = $('skip').hidden = true; $('make').disabled = false; engine.textKey = null; if (!$('cv').hidden) { $('aibox').hidden = false; layout(); } }
 }
-function backToEdit() { $('done').pause(); $('done').hidden = true; $('cv').hidden = $('play').hidden = $('make').hidden = false; $('dl').hidden = $('back').hidden = true; exporting = false; draw(); }
+function backToEdit() { $('done').pause(); $('done').hidden = true; $('cv').hidden = $('play').hidden = $('make').hidden = false; $('dl').hidden = $('back').hidden = $('result').hidden = $('short').hidden = true; $('aibox').hidden = false; exporting = false; layout(); }
 
 /* ---------- address lookup (the visitor's own free Apify token) ---------- */
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { } } };
@@ -349,24 +468,40 @@ $('music').onchange = () => { if ($('music').value === 'own' && !song) { $('song
 $('song').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; fail(''); try { const buf = await ac().decodeAudioData(await f.arrayBuffer()); song = { buf, name: f.name, ...beatOf(buf) }; [...$('music').options].find(o => o.value === 'own').text = 'My song: ' + f.name.slice(0, 28); } catch { fail('That song couldn’t be opened. Try an MP3 file.'); $('music').value = 'none'; } if (!manual) autoPick(); layout(); };
 $('song').addEventListener('cancel', () => { if (!song) { $('music').value = 'none'; layout(); } });
 $('prompt').onclick = async () => {
-  const live = { living: 'the ceiling fan turns slowly and light flickers gently in the fireplace if there is one', kitchen: 'soft daylight shifts across the counters', bedroom: 'the ceiling fan turns slowly and curtains move slightly', back: 'leaves and grass move in a light breeze', front: 'leaves move in a light breeze and clouds drift slowly', pool: 'the water ripples gently' }[sel.room] || 'only natural, subtle movement';
-  const p = `Vertical 9:16 video from this exact photo of a home. Slow, steady camera move forward. ${live[0].toUpperCase() + live.slice(1)}. Keep every wall, window, door, piece of furniture and color exactly as in the photo. Do not add, remove or change anything. No people, no text.`;
-  try { await navigator.clipboard.writeText(p); $('prompt').textContent = 'Copied'; } catch { $('cliptext').textContent = p; } setTimeout(() => { $('prompt').textContent = 'Copy AI prompt'; }, 1800);
+  const t = AI.promptFor(sel.room); try { await navigator.clipboard.writeText(t); $('prompt').textContent = 'Copied'; } catch { $('cliptext').textContent = t; } setTimeout(() => { $('prompt').textContent = 'Copy AI prompt'; }, 1800);
 };
 $('savep').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(sel.blob); a.download = ROOMS[sel.room].toLowerCase().replace(/ /g, '-') + '.jpg'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
-$('cliplab').onclick = e => { if (sel.clip) { e.preventDefault(); sel.clip = null; layout(); } };
 $('clip').onchange = async e => {
   const f = e.target.files[0], p = sel; e.target.value = ''; if (!f) return; fail('');
-  try {
-    const M = await import('mediabunny'), inp = new M.Input({ source: new M.BlobSource(f), formats: M.ALL_FORMATS }), tr = await inp.getPrimaryVideoTrack();
-    if (!tr || !await tr.canDecode()) throw 0; const t0 = await tr.getFirstTimestamp(), d = await tr.computeDuration() - t0, sink = new M.CanvasSink(tr, { poolSize: 3 }); let last = null;
-    p.clip = { ar: tr.displayWidth / tr.displayHeight, frame: async t => { const span = shotLen() + TRANSITION, rate = d < span ? d / span : 1, c = await sink.getCanvas(t0 + Math.min(d - .04, t * rate)); return last = c?.canvas || last; } }; p.on = true; layout();
-  } catch { fail('That clip couldn’t be opened. Use an MP4 video.'); }
+  try { p.clip = await openClip(f); p.on = true; layout(); } catch { fail('That clip couldn’t be opened. Use an MP4 video.'); }
+};
+$('usephoto').onclick = () => { sel.clip.close(); sel.clip = null; layout(); };
+$('ai1').onclick = async () => {
+  const p = sel, old = p.clip; if (exporting) return; stop(); fail(''); abort = false; exporting = true; $('work').hidden = false; $('make').hidden = $('aibox').hidden = true;
+  const why = await makeClips([p], (t, v) => { $('wtext').textContent = t; $('wbar').style.width = v * 100 + '%'; }, old ? Math.floor(Math.random() * 1e6) : 7).catch(e => e.message);
+  exporting = false; $('work').hidden = true; $('make').hidden = $('aibox').hidden = false; if (p.clip === old && !abort) fail(why || $('ainote').textContent); pos = (tl.shots.find(s => s.photo === p)?.start ?? 0) + .5; layout();
+};
+$('nudge').oninput = e => { sel.nudge = e.target.value / 100; if (Math.abs(sel.nudge) < .06) sel.nudge = 0; draw(); saveSoon(); };
+document.querySelectorAll('[name=ai]').forEach(r => { r.onchange = () => { store.set('ai', r.value); showAI(); }; });
+$('only').onchange = layout; $('t-ai').onchange = () => { engine && (engine.textKey = null); draw(); };
+$('skip').onclick = () => stopAI?.abort();
+$('short').onclick = () => { backToEdit(); $('only').checked = true; layout(); make(); };
+$('signin').onclick = async () => { if (AI.user()) { AI.signOut(); showAI(); } else { save(); AI.signIn(); } };
+addEventListener('storage', e => { if (e.key === 'hf') showAI(); });
+$('sample').onclick = async () => {
+  $('sample').disabled = true; $('sample').textContent = 'Opening the sample home';
+  try { const b = await Promise.all([...Array(12).keys()].map(async i => { const r = await fetch(`sample/${String(i + 1).padStart(2, '0')}.jpg`); if (!r.ok) throw 0; return r.blob(); })); await start(b); } catch { $('findmsg').hidden = false; $('findmsg').textContent = 'The sample home couldn’t be loaded. Check your connection.'; }
+  $('sample').disabled = false; $('sample').textContent = 'Try it with a sample home';
 };
 $('pp').onclick = () => playing ? stop() : play();
 $('seek').oninput = e => { if (playing) stop(); pos = e.target.value / 1000 * tl.total; draw(); };
-$('make').onclick = make; $('cancel').onclick = () => { abort = true; }; $('back').onclick = backToEdit;
+$('make').onclick = make; $('cancel').onclick = () => { abort = true; stopAI?.abort(); }; $('back').onclick = backToEdit;
 document.querySelectorAll('[data-save]').forEach(i => { if (['t-agent', 't-broker', 't-phone'].includes(i.id)) i.value = store.get(i.id) || ''; i.oninput = () => { if (['t-agent', 't-broker', 't-phone'].includes(i.id)) store.set(i.id, i.value); engine && (engine.textKey = null); build(); audioKey = null; pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); $('count').textContent = `${photos.filter(p => p.on).length} of ${photos.length} photos · ${fmt(tl.total)}`; }; });
-$('restart').onclick = () => { if (exporting) return; stop(); batch++; photos.forEach(p => URL.revokeObjectURL(p.thumb)); photos = []; sel = null; manual = false; sorting = sorted = deepNeed = deepDone = 0; aiFail = false; pos = 0; for (const i of ['t-addr', 't-city', 't-price', 't-facts']) $(i).value = ''; backToEdit(); fail(''); $('edit').hidden = $('restart').hidden = true; $('start').hidden = false; $('q').value = ''; };
+$('restart').onclick = async () => { if (exporting) return; stop(); await save(); batch++; project = null; photos.forEach(p => { URL.revokeObjectURL(p.thumb); p.clip?.close(); }); photos = []; sel = null; manual = false; sorting = sorted = deepNeed = deepDone = 0; aiFail = false; pos = 0; for (const i of ['t-addr', 't-city', 't-price', 't-facts']) $(i).value = ''; $('only').checked = false; backToEdit(); fail(''); showSaved(); $('edit').hidden = $('restart').hidden = true; $('start').hidden = false; $('q').value = ''; };
+if (store.get('ai') === '0') document.querySelector('[name=ai][value="0"]').checked = true;
+AI.finishSignIn().then(async r => {
+  if (r && window.name === 'hf-signin') { document.body.textContent = r === 'done' ? 'You’re signed in. Close this window and go back to your video.' : r; document.body.style.cssText = 'padding:32px;font-size:18px'; setTimeout(() => window.close(), 300); return; }
+  await showSaved(); if (r === 'done') { const [p] = await Save.all(); if (p) openSaved(p.id); } else if (r) { $('findmsg').hidden = false; $('findmsg').textContent = r; }
+});
 if (store.get('apify')) $('q').placeholder = 'Paste a Zillow link or type an address';
 document.fonts.ready.then(() => { if (engine) { engine.textKey = null; draw(); } });
