@@ -141,7 +141,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
       <label>Camera<select id="move"><option value="auto">Automatic</option><option value="push">Walk forward</option><option value="right">Turn right</option><option value="left">Turn left</option><option value="rise">Rise up</option><option value="pull">Step back</option></select></label>
       <label>Slide the view left or right<input type="range" id="nudge" min="-100" max="100" value="0"></label>
       <div class="row"><button class="btn sm" id="prev">Earlier</button><button class="btn sm" id="next">Later</button><button class="btn sm" id="tog">Remove</button></div>
-      <div id="clipbox"><p class="small mute" id="cliptext"></p><button class="btn sm main" id="ai1">Make AI clip</button><button class="btn sm" id="usephoto" hidden>Use the photo instead</button><label class="btn sm" id="cliplab"><span>Add my own clip</span><input type="file" id="clip" accept="video/mp4,video/quicktime,video/webm" hidden></label><button class="btn sm" id="prompt">Copy AI prompt</button><button class="btn sm" id="savep">Save this photo</button></div>
+      <div id="clipbox"><p class="small mute" id="cliptext"></p><button class="btn sm main" id="ai1">Make AI clip</button><button class="btn sm" id="useclip" hidden>Use the AI clip anyway</button><button class="btn sm" id="usephoto" hidden>Use the photo instead</button><label class="btn sm" id="cliplab"><span>Add my own clip</span><input type="file" id="clip" accept="video/mp4,video/quicktime,video/webm" hidden></label><button class="btn sm" id="prompt">Copy AI prompt</button><button class="btn sm" id="savep">Save this photo</button></div>
     </div>
     <div id="grid"></div>
     <p class="small mute" style="margin-top:12px">Tap a photo to change it. Drag to reorder on a computer.</p>
@@ -164,7 +164,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
     <p id="mmsg" class="small err" role="alert" hidden></p>
     <fieldset class="panel"><legend>Video</legend>
       <div class="two"><label>Length<select id="len"><option value="30">30 seconds</option><option value="45">45 seconds</option><option value="60" selected>1 minute</option><option value="90">1½ minutes</option></select></label>
-      <label>Each photo<select id="per"><option value="2">2 seconds</option><option value="3">3 seconds</option><option value="4" selected>4 seconds</option></select></label>
+      <label>Each photo<select id="per"><option value="2">2 seconds</option><option value="3" selected>3 seconds</option><option value="4">4 seconds</option></select></label>
       <label>Shape<select id="shape"><option value="1080x1920">Reel 9:16</option><option value="1080x1350">Post 4:5</option><option value="1920x1080">YouTube 16:9</option></select></label>
       <label>Photo look<select id="look"><option value="natural">Enhanced</option><option value="bright">Brighter</option><option value="off">Original</option></select></label>
       <label>Movement<select id="motion"><option value=".6">Gentle</option><option value="1" selected>Normal</option><option value="1.35">Strong</option></select></label>
@@ -185,6 +185,6 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
     </fieldset>
   </aside>
 </main>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=5"></script>
 </body>
 </html>

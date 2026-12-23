@@ -31,20 +31,20 @@ const who = () => 'ai-day:' + (user()?.name || 'guest');
 export const today = () => { const d = mem.get(who()); return d && Date.now() < d.from + 864e5 ? d : { from: 0, runs: 0, out: 0 }; };
 const note = f => { const d = today(); d.from ||= Date.now(); f(d); mem.set(who(), d); };
 /** When more free clips become available, or 0 if some are left. */
-export const waitUntil = () => { const d = today(); return d.out ? d.from + 864e5 : 0; };
+export const waitUntil = () => { const d = today(); return d.out ? d.until || d.from + 864e5 : 0; };
 
 /* ---------- making a clip ---------- */
 export class OutOfTime extends Error { }
 class NextSpace extends Error { }
 let list;
-export const settings = () => list ??= fetch('ai.json').then(r => r.json());
+export const settings = () => list ??= fetch('ai.json?v=5').then(r => r.json());
 /** GPU seconds Hugging Face sets aside for a clip of this size (the big card counts double). */
 export const cost = (w, h, seconds) => 2 * Math.floor(4 + w * h * (Math.floor(Math.round(seconds * 24) / 8) * 8 + 1) / 4e6 + 8);
 
 function explain(raw, started) {
   const s = String(raw || '').replace(/<[^>]*>/g, ' ');
   if (/quota|runs limit/i.test(s)) {
-    const e = new OutOfTime(s), q = s.match(/(\d+)s requested vs\.? (-?\d+)s left/i); e.left = q ? +q[2] : 0; e.runs = /runs limit/i.test(s); return e;
+    const e = new OutOfTime(s), q = s.match(/(\d+)s requested vs\.? (-?\d+)s left/i); const a = s.match(/again in (\d+):(\d+):(\d+)/i); e.left = q ? +q[2] : 0; e.runs = /runs limit/i.test(s); e.until = a ? Date.now() + (+a[1] * 3600 + +a[2] * 60 + +a[3]) * 1000 : 0; return e;
   }
   const e = new NextSpace(s || 'No clip came back'); e.started = started; return e;
 }
@@ -83,7 +83,7 @@ export async function makeClip(job, onState, signal) {
     try { const v = await call(sp, job, onState, signal); note(d => { d.runs++; }); return v; }
     catch (e) {
       if (signal?.aborted) throw e;
-      if (e instanceof OutOfTime) { if (e.runs || e.left < cost(job.minW || job.w, job.minH || job.h, job.seconds)) note(d => { d.out = 1; }); throw e; }
+      if (e instanceof OutOfTime) { if (e.runs || e.left < cost(job.minW || job.w, job.minH || job.h, job.seconds)) note(d => { d.out = 1; d.until = e.until; }); throw e; }
       last = e; if (e.started) { note(d => { d.runs++; }); if (++tries > 1) break; } // a failed start still uses up a run, so don't keep trying
     }
   }
@@ -94,15 +94,15 @@ export async function makeClip(job, onState, signal) {
 const SCENE = {
   front: ['the front of this exact house', 'toward the front door', 'Leaves and grass stir slightly in a light breeze.'], entry: ['this exact entryway', 'further inside'], living: ['this exact living room', 'into the room'],
   dining: ['this exact dining area', 'toward the table'], kitchen: ['this exact kitchen', 'into the kitchen'], office: ['this exact home office', 'into the room'], bedroom: ['this exact bedroom', 'into the room'], bath: ['this exact bathroom', 'into the bathroom'],
-  laundry: ['this exact laundry room', 'into the room'], closet: ['this exact closet', 'inside'], garage: ['this exact garage', 'forward'], back: ['this exact backyard', 'across the yard toward the house', 'Leaves and grass stir slightly in a light breeze.'],
+  laundry: ['this exact laundry room', 'into the room'], closet: ['this exact closet', 'inside'], garage: ['this exact garage', 'forward'], back: ['the outside of this exact house', 'toward the house', 'Leaves and grass stir slightly in a light breeze.'],
   pool: ['this exact backyard with its pool', 'toward the pool', 'The water ripples gently.'], aerial: ['this exact property seen from a drone', 'smoothly toward the house'], detail: ['this exact detail of the home', 'very slightly closer'], plan: ['this exact image', 'very slightly closer']
 };
 const KEEP = 'Everything already in the picture simply gets a little closer. Walls, windows, doors, cabinets, furniture and decor stay solid, still and exactly as they are; nothing is added and nothing disappears.';
 const LOOK = 'Natural daylight. Photorealistic real estate walkthrough video, sharp, no people, no text.';
 export const promptFor = room => { const [a, b, c = ''] = SCENE[room] || SCENE.living; return `Slow, perfectly steady gimbal shot of ${a}. The camera moves straight forward at a constant slow walking pace ${b} and stays centred: no panning, no tilting, no turning. ${KEEP} ${c} ${LOOK}`.replace(/ {2,}/g, ' '); };
+/** One prompt for several rooms filmed side by side. The move is described once, for all of them, so they stay calm and alike. */
 export function promptForSet(rooms, across) {
-  const n = rooms.length, name = across ? ['Left', n > 2 ? 'Middle' : 'Right', 'Right'] : ['Top', n > 2 ? 'Middle' : 'Bottom', 'Bottom'];
-  return `Split-screen video: ${n === 2 ? 'two' : 'three'} separate ${across ? 'tall panels side by side' : 'wide panels stacked'}, divided by ${n === 2 ? 'a thick straight black line that stays' : 'two thick straight black lines that stay'} perfectly fixed for the whole video. Each panel is its own continuous real estate walkthrough shot of a different room, filmed on a slow, perfectly steady gimbal. ` +
-    rooms.map((r, i) => { const [a, b, c = ''] = SCENE[r] || SCENE.living; return `${name[i]} panel: ${a}; the camera moves straight forward at a constant slow walking pace ${b}. ${c}`; }).join(' ') +
-    ` Each panel keeps its own room and nothing crosses the black line${n === 2 ? '' : 's'}. No panning, no tilting, no turning. ${KEEP} ${LOOK}`.replace(/ {2,}/g, ' ');
+  const n = rooms.length, side = across ? ['On the left', 'in the middle', 'on the right'] : ['At the top', 'in the middle', 'at the bottom'], where = n === 3 ? side : [side[0], side[2]], scene = r => SCENE[r] || SCENE.living, life = [...new Set(rooms.map(r => scene(r)[2]).filter(Boolean))].join(' ');
+  return `A real estate video shown as ${n === 3 ? 'a triptych: three' : 'a split screen: two'} ${across ? 'tall panels side by side' : 'wide panels stacked'}, separated by ${n === 3 ? 'two straight black bars that never move' : 'one straight black bar that never moves'}. The camera does exactly the same thing in every panel at the same time: one slow, gentle push-in, gliding straight ahead along the centre line of the panel, like a camera on a slider. Everything in each panel grows a little larger, and whatever is in the centre of a panel stays in its centre. ` +
+    rooms.map((r, i) => `${where[i]} is ${scene(r)[0]}`).join(', ') + `. The rooms, furniture and buildings are completely still and solid and stay exactly as they are. ${life} Soft natural daylight, photorealistic, crisp detail, no people, no text.`.replace(/ {2,}/g, ' ');
 }

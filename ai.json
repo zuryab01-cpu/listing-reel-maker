@@ -1,9 +1,10 @@
 {
   "note": "Free public Hugging Face Spaces that turn a photo into video, tried in this order. All run LTX-2.5.",
   "spaces": [
-    { "id": "Upsampler/ltx-2-5", "url": "https://upsampler-ltx-2-5.hf.space", "call": "generate_video", "inputs": ["$prompt", "$image", "$height", "$width", "$seconds", "$seed", "conv", false, false, false] },
-    { "id": "AlexCdDg/ltx-2-5-opti", "url": "https://alexcddg-ltx-2-5-opti.hf.space", "call": "generate_video", "inputs": ["$prompt", "$image", "$height", "$width", "$seconds", "$seed", "conv", false, false, false] },
-    { "id": "ukrulesok/LTX-2.5-Distilled", "url": "https://ukrulesok-ltx-2-5-distilled.hf.space", "call": "generate_video", "inputs": ["$prompt", "$image", "$height", "$width", "$seconds", "$seed", "conv", false, false, false] }
+    {"id": "Upsampler/ltx-2-5", "url": "https://upsampler-ltx-2-5.hf.space", "call": "generate_video", "inputs": ["$prompt", "$image", "$height", "$width", "$seconds", "$seed", "conv", false, false, false]},
+    {"id": "AlexCdDg/ltx-2-5-opti", "url": "https://alexcddg-ltx-2-5-opti.hf.space", "call": "generate_video", "inputs": ["$prompt", "$image", "$height", "$width", "$seconds", "$seed", "conv", false, false, false]},
+    {"id": "ukrulesok/LTX-2.5-Distilled", "url": "https://ukrulesok-ltx-2-5-distilled.hf.space", "call": "generate_video", "inputs": ["$prompt", "$image", "$height", "$width", "$seconds", "$seed", "conv", false, false, false]}
   ],
-  "perRun": 3
+  "perRun": 3,
+  "perRunGuest": 1
 }
