@@ -1,7 +1,7 @@
-import { Engine, TRANSITION } from './engine.js?v=9';
-import * as AI from './ai.js?v=9';
-import * as Save from './save.js?v=9';
-import { steady } from './steady.js?v=9';
+import { Engine, TRANSITION, seen } from './engine.js?v=10';
+import * as AI from './ai.js?v=10';
+import * as Save from './save.js?v=10';
+import { steady } from './steady.js?v=10';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -17,14 +17,14 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js?v=9', { type: 'module' });
+    worker = new Worker('worker.js?v=10', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
     };
     worker.onerror = () => { for (const w of waits.values()) w[1](new Error('AI could not start')); waits.clear(); };
   }
-  return new Promise((ok, no) => { const id = ++seq; waits.set(id, [ok, no]); worker.postMessage({ id, type, ...d }, [d.px.buffer]); });
+  return new Promise((ok, no) => { const id = ++seq; waits.set(id, [ok, no]); worker.postMessage({ id, type, ...d }, d.px ? [d.px.buffer] : []); });
 }
 function pixels(img, w, h) {
   const c = new OffscreenCanvas(w, h), x = c.getContext('2d', { willReadFrequently: true });
@@ -33,10 +33,12 @@ function pixels(img, w, h) {
 
 /* ---------- photos in ---------- */
 let sorting = 0, sorted = 0, deepNeed = 0, deepDone = 0, aiFail = false;
+const loaded3D = () => dl.deptha != null ? (dl.deptha * 27 + (dl.fill ?? 0) * 14) / 41 : dl.depth ?? 0;
 function status() {
   let t = '', v = 1;
   if (sorted < sorting) { t = (dl.vision ?? 0) < 1 ? 'Loading room recognition (9 MB, first time only)' : `Recognizing rooms: ${sorted} of ${sorting}`; v = (dl.vision ?? 0) < 1 ? dl.vision ?? 0 : sorted / sorting; }
-  else if (deepDone < deepNeed) { t = (dl.depth ?? 0) < 1 ? 'Loading camera movement (27 MB, first time only)' : `Preparing camera movement: ${deepDone} of ${deepNeed}`; v = (dl.depth ?? 0) < 1 ? dl.depth ?? 0 : deepDone / deepNeed; }
+  else if (deepDone < deepNeed) { const got = loaded3D(); t = got < 1 ? 'Loading the 3D camera, first time only' : `Building rooms in 3D: ${deepDone} of ${deepNeed}`; v = got < 1 ? got : deepDone / deepNeed; }
+  else if (polish && photos.some(dull)) { const [a, b] = sharp(); t = `Sharpening photos: ${a} of ${b}`; v = a / b; }
   else if (aiFail) t = 'Room recognition couldn’t load, so sort the photos yourself. The video will use simpler movement.';
   $('status').hidden = !t; $('stext').textContent = t; $('sbar').style.width = v * 100 + '%';
 }
@@ -55,7 +57,7 @@ async function addPhotos(blobs, saved) {
       const w = 360, h = Math.round(360 * img.height / img.width), c = new OffscreenCanvas(w, h);
       const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
       const p = { id: crypto.randomUUID(), blob: b, w: img.width, h: img.height, idx: photos.length + fresh.length, on: true, room: 'living', move: 'auto', nudge: 0, star: 0, ...saved?.[i], clip: null, thumb: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: .82 })), grade: grade(pixels(img, 160, 110)) };
-      p.small = pixels(img, 224, 224); const k = 448 / Math.max(img.width, img.height); p.dw = Math.max(14, Math.round(img.width * k / 14) * 14); p.dh = Math.max(14, Math.round(img.height * k / 14) * 14);
+      p.small = pixels(img, 224, 224);
       img.close(); for (const k of ['clip', 'spare']) { const c = saved?.[i][k]; p[k] = c ? await openClip(c.blob, c.crop, c.ai, c.true).catch(() => null) : null; if (p[k]) p[k].off = c.off; }
       if (OUTSIDE.has(p.room) === false && p.score) p.grade.gain = p.grade.wb;
       fresh.push(p);
@@ -129,10 +131,10 @@ function build() {
       else if (p.room === 'front') mv = i ? 'push' : 'rise';
       else if (p.room === 'aerial') mv = 'pull';
       else if (p.room === 'entry' || p.room === 'bath' || p.room === 'closet') mv = 'push';
-      else { inside++; mv = inside % 3 === 1 ? 'push' : (side = -side) > 0 ? 'left' : 'right'; }
+      else { inside++; mv = inside % 2 ? 'push' : (side = -side) > 0 ? 'left' : 'right'; }
     }
     const prev = shots[i - 1], mode = $('trans').value === 'fade' ? 2 : prev && prev.photo.room === p.room ? 1 : 0;
-    shots.push({ photo: p, move: mv, start: t, dur: d, span: d + (i ? TRANSITION : 0), mode, dir: mv === 'left' ? -1 : 1 }); t += d;
+    shots.push({ photo: p, move: mv, seed: i, start: t, dur: d, span: d + (i ? TRANSITION : 0), mode, dir: mv === 'left' ? -1 : 1 }); t += d;
   });
   if (on.length && hasEnd()) { const p = on.find(p => p.room === 'front') || on[0]; shots.push({ photo: p, end: true, move: 'push', start: t, dur: END, span: END + TRANSITION, mode: 2, dir: 1 }); t += END; }
   tl = { shots, total: t };
@@ -162,7 +164,7 @@ function layout() {
   if (sel) {
     const c = sel.clip;
     $('room').value = sel.room; $('move').value = sel.move; $('move').disabled = $('nudge').disabled = !!c; $('nudge').value = sel.nudge * 100; $('tog').textContent = sel.on ? 'Remove' : 'Use it';
-    $('cliptext').textContent = !c ? 'This shot is a photo with camera movement. Turn it into real AI video, or add a clip you made somewhere else, like Google Flow.' : c.ai ? 'This shot is AI video. Compare it with the photo: AI can change small details.' : 'This shot uses the clip you added.';
+    $('cliptext').textContent = !c ? 'This shot is your photo, filmed with a 3D camera. You can also swap in a clip you made somewhere else, like Google Flow, or try a free AI clip.' : c.ai ? 'This shot is AI video. Compare it with the photo: AI can change small details.' : 'This shot uses the clip you added.';
     $('ai1').textContent = c?.ai || sel.spare ? 'Make it again' : 'Make AI clip'; $('ai1').hidden = !!c && !c.ai; $('ai1').disabled = exporting;
     if (sel.spare && !c) $('cliptext').textContent = sel.spare.off ? 'The AI wandered away from this photo, so the video uses the photo. You can make it again, or use the AI clip anyway.' : 'This shot is back to the photo. Its AI clip is still here if you change your mind.';
     $('useclip').hidden = !sel.spare || !!c; $('useclip').textContent = sel.spare?.off ? 'Use the AI clip anyway' : 'Use the AI clip'; $('usephoto').hidden = !c; $('cliplab').hidden = $('prompt').hidden = $('savep').hidden = !!c;
@@ -172,23 +174,36 @@ function layout() {
 }
 let drag = null;
 
-/* ---------- depth ---------- */
-let deep = false; const flatNow = p => p.on && (!p.clip || p.busy) && !p.depth && !p.nodepth;
+/* ---------- 3D ---------- */
+let deep = false; const flatNow = p => p.on && (!p.clip || p.busy) && !p.scene && !p.flat;
 async function deepen() {
-  deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.depth || p.nodepth)).length; status();
+  deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.scene || p.flat)).length; status();
   if (deep || sorted < sorting) return; deep = true;
   const mine = batch;
   for (let p; mine === batch && (p = photos.filter(flatNow).sort((a, b) => !!b.busy - !!a.busy || b.star - a.star)[0]);) {
     try {
-      const img = await createImageBitmap(p.blob), px = pixels(img, p.dw, p.dh); img.close();
-      const d = p.depth = await ask('depth', { px, w: p.dw, h: p.dh });
-      let a = 0, b = 0; for (let y = Math.floor(d.h * .3); y < d.h * .75; y++) for (let x = 0; x < d.w; x++) { const w = (1 - d.depth[y * d.w + x]) ** 12; a += w * x; b += w; }
-      p.focus = b ? (a / b / d.w - .5) * p.w / p.h : 0;
+      const d = await ask('scene', { blob: p.blob }); p.focus = d.focus; p.scene = d;
       if (tl.shots.some(s => s.photo === p && pos >= s.start - TRANSITION && pos < s.start + s.dur) && !playing) draw();
-    } catch { p.nodepth = true; }
-    deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.depth || p.nodepth)).length; status();
+    } catch (e) { console.warn('no 3D for this photo', e); p.flat = true; }
+    deepNeed = photos.filter(p => p.on && !p.clip).length; deepDone = photos.filter(p => p.on && !p.clip && (p.scene || p.flat)).length; status();
   }
-  deep = false; if (mine !== batch) deepen();
+  deep = false; if (mine !== batch) deepen(); else crispen();
+}
+
+/* ---------- sharpening ---------- */
+let polish = false, tooSlow = false; const asp = () => { const [w, h] = size(); return w / h; };
+/** Small listing photos get real detail added, but only the part the camera sees. Runs after the 3D is ready. */
+const dull = p => { if (!p.on || (p.clip && !p.busy) || p.crisp === false || tooSlow || $('look').value === 'off' || !(p.scene || p.flat)) return false; const [a, b] = seen(p, asp()); return !p.crisp || a < p.crisp.want[0] - .02 || b > p.crisp.want[1] + .02; };
+const sharp = () => { const l = photos.filter(p => p.on && !p.clip); return [l.filter(p => !dull(p)).length, l.length]; };
+async function crispen() {
+  if (polish || deep) return; polish = true; const mine = batch;
+  for (let p; mine === batch && !photos.some(flatNow) && (p = photos.filter(dull).sort((a, b) => b.star - a.star)[0]);) {
+    status(); const [from, to] = seen(p, asp()), t = performance.now();
+    try { const c = await ask('crisp', { blob: p.blob, from, to }); p.crisp = c.none ? false : { ...c, want: [from, to] }; } catch (e) { console.warn('not sharpened', e); p.crisp = false; }
+    if (p.crisp && performance.now() - t > 25000) tooSlow = true;
+    if (tl.shots.some(s => s.photo === p && pos >= s.start - TRANSITION && pos < s.start + s.dur) && !playing) draw();
+  }
+  polish = false; status(); if (mine !== batch) deepen();
 }
 
 /* ---------- text overlay ---------- */
@@ -322,7 +337,7 @@ async function makeClips(list, prog, seed = 7) {
       if (!share) size = 1; const set = list.slice(0, size), n = set.length, names = set.map(p => ROOMS[p.room]).join(', ');
       const say = (t, k = .1) => prog(`${done ? `${done} AI clip${done > 1 ? 's' : ''} ready. ` : ''}${t}`, (done + missed + k * n) / goal);
       set.forEach(p => { p.busy = true; }); layout(); say(`Getting ready: ${names}`);
-      while (!signal.aborted && set.some(p => !p.depth && !p.nodepth)) { deepen(); await wait(150); }
+      while (!signal.aborted && set.some(p => !p.scene && !p.flat)) { deepen(); await wait(150); }
       if (signal.aborted) break;
       const W = across ? cw * n : cw, H = across ? ch : ch * n, c = new OffscreenCanvas(W, H), x = c.getContext('2d');
       for (const [i, p] of set.entries()) { const b = await engine.still(p, cw, ch, $('look').value); x.drawImage(b, across ? i * cw : 0, across ? 0 : i * ch); b.close(); }
@@ -349,7 +364,7 @@ async function makeClips(list, prog, seed = 7) {
 }
 function showAI() {
   const on = aiOn(), u = AI.user(), till = AI.waitUntil(), left = inUse().filter(p => !p.clip).length, any = photos.some(p => p.on && p.clip);
-  $('ainote').textContent = !on ? 'Photos with camera movement. No waiting and no daily limit.' : till > Date.now() ? (u || AI.today().runs ? `Today’s free AI clips are used. More from ${clock(till)}.` : `Someone on your internet connection already used today’s free AI clips. Sign in to get your own, or try again from ${clock(till)}.`) + ' Your listing is saved in this browser.' : u ? `Signed in as ${u.name}. Your best rooms become real video first, up to about 9 a day.` : 'Your best rooms become real video first. Free for about 3 rooms a day, or up to about 9 with a free Hugging Face account (email only, no card).';
+  $('ainote').textContent = !on ? 'Rebuilds each room in 3D from its photo and walks a camera through it. Sharp, true to the photo, and no daily limit.' : till > Date.now() ? (u || AI.today().runs ? `Today’s free AI clips are used. More from ${clock(till)}.` : `Someone on your internet connection already used today’s free AI clips. Sign in to get your own, or try again from ${clock(till)}.`) + ' Your listing is saved in this browser.' : u ? `Signed in as ${u.name}. Your best rooms become real video first, up to about 9 a day.` : 'Your best rooms become real video first. Free for about 3 rooms a day, or up to about 9 with a free Hugging Face account (email only, no card).';
   $('signin').hidden = !on; $('signin').textContent = u ? 'Sign out' : 'Get more free clips'; $('onlylab').hidden = !any; if (!any) $('only').checked = false;
   $('make').textContent = on && left && !(till > Date.now()) && !$('only').checked ? 'Make AI video' : 'Make video';
 }
@@ -389,7 +404,8 @@ async function make() {
     const want = inUse().filter(p => !p.clip);
     if (aiOn() && want.length && !$('only').checked && !(AI.waitUntil() > Date.now())) { $('skip').hidden = false; trouble = await makeClips(want, prog); $('skip').hidden = true; }
     if (abort) throw 0;
-    while (!abort && inUse().some(p => !p.clip && !p.depth && !p.nodepth)) { deepen(); prog(`Preparing camera movement: ${deepDone} of ${deepNeed}`, deepDone / (deepNeed || 1)); await wait(250); }
+    while (!abort && inUse().some(p => !p.clip && !p.scene && !p.flat)) { deepen(); { const got = loaded3D(); prog(got < 1 ? 'Loading the 3D camera, first time only' : `Building rooms in 3D: ${deepDone} of ${deepNeed}`, got < 1 ? got : deepDone / (deepNeed || 1)); } await wait(250); }
+    while (!abort && inUse().some(dull)) { deepen(); const [a, b] = sharp(); prog(`Sharpening photos: ${a} of ${b}`, a / (b || 1)); await wait(250); }
     while (busy) await wait(10); build(); audioKey = null;
     const M = await import('mediabunny'), [w, h] = size(), fps = tl.shots.some(s => s.photo.clip && !s.end) ? 24 : 30, N = Math.round(tl.total * fps);
     if (!window.VideoEncoder || !await M.canEncodeVideo('avc', { width: w, height: h, bitrate: 10e6 })) throw new Error('This browser can’t save MP4 video. Please open this page in Chrome, Edge or Safari.');
@@ -411,7 +427,7 @@ async function make() {
     $('done').src = lastUrl; $('done').hidden = false; $('cv').hidden = true; $('dl').href = lastUrl;
     $('dl').download = (txt('t-addr') || 'listing').replace(/[^\p{L}\d]+/gu, '-').replace(/^-|-$/g, '') + '-reel.mp4'; $('dl').hidden = $('back').hidden = false; window.lastVideo = file;
     const ai = tl.shots.filter(s => s.photo.clip?.ai && !s.end).length, all = tl.shots.filter(s => !s.end).length, till = AI.waitUntil();
-    $('result').hidden = !aiOn(); $('result').textContent = trouble ? trouble + (ai ? '' : ' This video uses camera movement instead.') : `${ai} of ${all} shots are AI video.` + (ai ? ' Check them before you post: AI can change small details. To swap one, go back and tap its photo.' : '') + (ai < all && till > Date.now() ? ` You can add more from ${clock(till)}; this listing is saved in your browser.` : '');
+    $('result').hidden = !aiOn(); $('result').textContent = trouble ? trouble + (ai ? '' : ' This video uses the 3D camera instead.') : `${ai} of ${all} shots are AI video.` + (ai ? ' Check them before you post: AI can change small details. To swap one, go back and tap its photo.' : '') + (ai < all && till > Date.now() ? ` You can add more from ${clock(till)}; this listing is saved in your browser.` : '');
     $('short').hidden = !(ai >= 3 && ai < all); $('short').textContent = `${Math.round(ai * shotLen() + (hasEnd() ? END : 0))}-second version, AI shots only`;
   } catch (e) { if (e !== 0) { console.error(e); fail(e.message || 'Something went wrong while making the video. Please try again.'); } try { await out?.cancel(); } catch { } backToEdit(); }
   finally { exporting = false; $('work').hidden = $('skip').hidden = true; $('make').disabled = false; engine.textKey = null; if (!$('cv').hidden) { $('aibox').hidden = false; layout(); } }
@@ -497,8 +513,7 @@ $('signin').onclick = async () => { if (AI.user()) { AI.signOut(); showAI(); } e
 addEventListener('storage', e => { if (e.key === 'hf') showAI(); });
 $('sample').onclick = async () => {
   $('sample').disabled = true; $('sample').textContent = 'Opening the sample home';
-  try { const b = await Promise.all([...Array(12).keys()].map(async i => { const r = await fetch(`sample/${String(i + 1).padStart(2, '0')}.jpg`); if (!r.ok) throw 0; return r.blob(); })); await start(b);
-    const v = await fetch('sample/08.mp4').then(r => r.ok ? r.blob() : null), p = photos.find(p => p.blob === b[7]); if (v && p) { p.clip = await openClip(v, null, true); layout(); } } catch { $('findmsg').hidden = false; $('findmsg').textContent = 'The sample home couldn’t be loaded. Check your connection.'; }
+  try { const b = await Promise.all([...Array(12).keys()].map(async i => { const r = await fetch(`sample/${String(i + 1).padStart(2, '0')}.jpg`); if (!r.ok) throw 0; return r.blob(); })); await start(b); } catch { $('findmsg').hidden = false; $('findmsg').textContent = 'The sample home couldn’t be loaded. Check your connection.'; }
   $('sample').disabled = false; $('sample').textContent = 'Try it with a sample home';
 };
 $('pp').onclick = () => playing ? stop() : play();
