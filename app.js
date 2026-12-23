@@ -1,7 +1,7 @@
-import { Engine, TRANSITION } from './engine.js?v=8';
-import * as AI from './ai.js?v=8';
-import * as Save from './save.js?v=8';
-import { steady } from './steady.js?v=8';
+import { Engine, TRANSITION } from './engine.js?v=9';
+import * as AI from './ai.js?v=9';
+import * as Save from './save.js?v=9';
+import { steady } from './steady.js?v=9';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -17,7 +17,7 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js?v=8', { type: 'module' });
+    worker = new Worker('worker.js?v=9', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
@@ -56,7 +56,7 @@ async function addPhotos(blobs, saved) {
       const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
       const p = { id: crypto.randomUUID(), blob: b, w: img.width, h: img.height, idx: photos.length + fresh.length, on: true, room: 'living', move: 'auto', nudge: 0, star: 0, ...saved?.[i], clip: null, thumb: URL.createObjectURL(await c.convertToBlob({ type: 'image/jpeg', quality: .82 })), grade: grade(pixels(img, 160, 110)) };
       p.small = pixels(img, 224, 224); const k = 448 / Math.max(img.width, img.height); p.dw = Math.max(14, Math.round(img.width * k / 14) * 14); p.dh = Math.max(14, Math.round(img.height * k / 14) * 14);
-      img.close(); for (const k of ['clip', 'spare']) { const c = saved?.[i][k]; p[k] = c ? await openClip(c.blob, c.crop, c.ai, c.true).catch(() => null) : null; }
+      img.close(); for (const k of ['clip', 'spare']) { const c = saved?.[i][k]; p[k] = c ? await openClip(c.blob, c.crop, c.ai, c.true).catch(() => null) : null; if (p[k]) p[k].off = c.off; }
       if (OUTSIDE.has(p.room) === false && p.score) p.grade.gain = p.grade.wb;
       fresh.push(p);
     } catch { bad++; }
@@ -164,8 +164,8 @@ function layout() {
     $('room').value = sel.room; $('move').value = sel.move; $('move').disabled = $('nudge').disabled = !!c; $('nudge').value = sel.nudge * 100; $('tog').textContent = sel.on ? 'Remove' : 'Use it';
     $('cliptext').textContent = !c ? 'This shot is a photo with camera movement. Turn it into real AI video, or add a clip you made somewhere else, like Google Flow.' : c.ai ? 'This shot is AI video. Compare it with the photo: AI can change small details.' : 'This shot uses the clip you added.';
     $('ai1').textContent = c?.ai || sel.spare ? 'Make it again' : 'Make AI clip'; $('ai1').hidden = !!c && !c.ai; $('ai1').disabled = exporting;
-    if (sel.spare && !c) $('cliptext').textContent = 'The AI wandered away from this photo, so the video uses the photo. You can make it again, or use the AI clip anyway.';
-    $('useclip').hidden = !sel.spare || !!c; $('usephoto').hidden = !c; $('cliplab').hidden = $('prompt').hidden = $('savep').hidden = !!c;
+    if (sel.spare && !c) $('cliptext').textContent = sel.spare.off ? 'The AI wandered away from this photo, so the video uses the photo. You can make it again, or use the AI clip anyway.' : 'This shot is back to the photo. Its AI clip is still here if you change your mind.';
+    $('useclip').hidden = !sel.spare || !!c; $('useclip').textContent = sel.spare?.off ? 'Use the AI clip anyway' : 'Use the AI clip'; $('usephoto').hidden = !c; $('cliplab').hidden = $('prompt').hidden = $('savep').hidden = !!c;
   }
   showAI(); saveSoon();
   pos = clamp(pos, 0, Math.max(0, tl.total - .05)); draw(); deepen(); $('make').disabled = !n || exporting;
@@ -334,7 +334,7 @@ async function makeClips(list, prog, seed = 7) {
         if (n > 1 && !await barsHeld(v, n, across)) { share = false; continue; }
         const cut = i => { const a = i ? BAR / 2 + 4 : 0, b = i < n - 1 ? BAR / 2 + 4 : 0; return across ? { left: i * cw + a, top: 0, width: cw - a - b, height: ch } : { left: 0, top: i * ch + a, width: cw, height: ch - a - b }; };
         for (const [i, p] of set.entries()) {
-          const c = await openClip(v, n > 1 ? cut(i) : null, true); if (c.until < span * .5) { p.spare = c; missed++; continue; } // wandered off the photo: keep the photo unless told otherwise
+          const c = await openClip(v, n > 1 ? cut(i) : null, true); if (c.until < span * .5) { c.off = true; p.spare = c; missed++; continue; } // wandered off the photo: keep the photo unless told otherwise
           p.clip = c; p.spare = null; p.on = true; done++;
         }
         list = list.slice(n); await save();
@@ -358,7 +358,7 @@ function showAI() {
 let saveT; const saveSoon = () => { clearTimeout(saveT); if (photos.length) saveT = setTimeout(save, 1500); }, KEPT = ['len', 'per', 'shape', 'look', 'motion', 'trans', 't-addr', 't-city', 't-price', 't-facts', 't-agent', 't-broker', 't-phone'];
 async function save() {
   clearTimeout(saveT); if (!photos.length || sorted < sorting) return; project ??= crypto.randomUUID();
-  const id = project, pack = c => c && { blob: c.blob, crop: c.crop, ai: !!c.ai, true: c.true }, name = txt('t-addr') || 'Listing from ' + new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
+  const id = project, pack = c => c && { blob: c.blob, crop: c.crop, ai: !!c.ai, off: !!c.off, true: c.true }, name = txt('t-addr') || 'Listing from ' + new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
   try { await Save.put({ id, name, updated: Date.now(), manual, fields: Object.fromEntries(KEPT.map(k => [k, $(k).value])), photos: photos.map(({ id, blob, idx, on, room, move, nudge, star, emb, score, clip, spare }) => ({ id, blob, idx, on, room, move, nudge, star, emb, score, clip: pack(clip), spare: pack(spare) })) }); } catch (e) { console.warn('not saved', e); }
 }
 async function openSaved(id) {

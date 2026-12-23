@@ -1,4 +1,4 @@
-import { lens } from './steady.js?v=8';
+import { lens } from './steady.js?v=9';
 // WebGL2 renderer: moves a virtual camera through each photo using its depth map, and draws AI clips.
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
