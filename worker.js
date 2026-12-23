@@ -1,6 +1,6 @@
 // Runs the AI models on the visitor's own device: room recognition (TinyCLIP), depth (Depth Anything V2 Small, Apache 2.0),
 // filling in what objects hide (MI-GAN, MIT) and making small photos crisp (Real-ESRGAN general x4v3, BSD-3).
-import { build } from './scene.js?v=11';
+import { build } from './scene.js?v=12';
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const BYTES = { vision: 8957217, depth: 27258801, deptha: 27404416, fill: 14067796, crisp: 2395909, crisph: 2392699 }, PART = 3200000, ON_CARD = new Set(['deptha', 'fill', 'crisp', 'crisph']);
 let ort, gpu = null, half = false, rooms;
@@ -8,7 +8,7 @@ const sessions = {};
 
 /** Use the graphics card when the browser allows it; it is many times faster. */
 async function card() {
-  if (gpu !== null) return gpu; gpu = false;
+  if (gpu !== null) return gpu; gpu = false; if (navigator.userAgentData?.mobile ?? /iPhone|iPad|Android/i.test(navigator.userAgent)) return false; // phones: the light version never runs out of memory
   try { const a = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance' }); gpu = !!a; half = !!a?.features.has('shader-f16'); } catch { }
   return gpu;
 }

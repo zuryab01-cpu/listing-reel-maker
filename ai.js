@@ -37,7 +37,7 @@ export const waitUntil = () => { const d = today(); return d.out ? d.until || d.
 export class OutOfTime extends Error { }
 class NextSpace extends Error { }
 let list;
-export const settings = () => list ??= fetch('ai.json?v=11').then(r => r.json());
+export const settings = () => list ??= fetch('ai.json?v=12').then(r => r.json());
 /** GPU seconds Hugging Face sets aside for a clip of this size (the big card counts double). */
 export const cost = (w, h, seconds) => 2 * Math.floor(4 + w * h * (Math.floor(Math.round(seconds * 24) / 8) * 8 + 1) / 4e6 + 8);
 
