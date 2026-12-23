@@ -1,7 +1,7 @@
-import { Engine, TRANSITION } from './engine.js?v=5';
-import * as AI from './ai.js?v=5';
-import * as Save from './save.js?v=5';
-import { steady } from './steady.js?v=5';
+import { Engine, TRANSITION } from './engine.js?v=7';
+import * as AI from './ai.js?v=7';
+import * as Save from './save.js?v=7';
+import { steady } from './steady.js?v=7';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -17,7 +17,7 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js?v=5', { type: 'module' });
+    worker = new Worker('worker.js?v=7', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
@@ -497,7 +497,8 @@ $('signin').onclick = async () => { if (AI.user()) { AI.signOut(); showAI(); } e
 addEventListener('storage', e => { if (e.key === 'hf') showAI(); });
 $('sample').onclick = async () => {
   $('sample').disabled = true; $('sample').textContent = 'Opening the sample home';
-  try { const b = await Promise.all([...Array(12).keys()].map(async i => { const r = await fetch(`sample/${String(i + 1).padStart(2, '0')}.jpg`); if (!r.ok) throw 0; return r.blob(); })); await start(b); } catch { $('findmsg').hidden = false; $('findmsg').textContent = 'The sample home couldn’t be loaded. Check your connection.'; }
+  try { const b = await Promise.all([...Array(12).keys()].map(async i => { const r = await fetch(`sample/${String(i + 1).padStart(2, '0')}.jpg`); if (!r.ok) throw 0; return r.blob(); })); await start(b);
+    const v = await fetch('sample/08.mp4').then(r => r.ok ? r.blob() : null), p = photos.find(p => p.blob === b[7]); if (v && p) { p.clip = await openClip(v, null, true); layout(); } } catch { $('findmsg').hidden = false; $('findmsg').textContent = 'The sample home couldn’t be loaded. Check your connection.'; }
   $('sample').disabled = false; $('sample').textContent = 'Try it with a sample home';
 };
 $('pp').onclick = () => playing ? stop() : play();

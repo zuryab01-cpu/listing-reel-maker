@@ -1,4 +1,4 @@
-import { lens } from './steady.js?v=5';
+import { lens } from './steady.js?v=7';
 // WebGL2 renderer: moves a virtual camera through each photo using its depth map, and draws AI clips.
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
@@ -102,7 +102,7 @@ export function camera(move, u, a, asp, focus, k, nudge = 0) {
   const H = Math.min(.5, a / 2 / asp), fo = Math.max(1, a) * .575, e = lerp(u, u * u * (3 - 2 * u), .35);
   const slack = h => Math.max(0, a / 2 - h * asp), rest = { v: [0, 0], c: [0, 0], cz: 0, yaw: 0, fo };
   if (move === 'left' || move === 'right') { // stand still and turn your head: no stretching, true perspective
-    const t = turn(a, asp, H, fo, .24 * k), s = move === 'right' ? 1 : -1;
+    const t = turn(a, asp, H, fo, .16 * k), s = move === 'right' ? 1 : -1;
     if (t.y > .05) return { ...rest, h: t.h, yaw: lerp(-t.y, t.y, e) * s, cz: lerp(0, .06, e) * k };
   }
   if (move === 'rise') {
