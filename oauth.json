@@ -1,0 +1,10 @@
+{
+  "client_id": "https://zuryab01-cpu.github.io/listing-reel-maker/oauth.json",
+  "client_name": "Listing Reel Maker",
+  "client_uri": "https://zuryab01-cpu.github.io/listing-reel-maker/",
+  "redirect_uris": ["https://zuryab01-cpu.github.io/listing-reel-maker/"],
+  "grant_types": ["authorization_code"],
+  "response_types": ["code"],
+  "scope": "openid profile",
+  "token_endpoint_auth_method": "none"
+}

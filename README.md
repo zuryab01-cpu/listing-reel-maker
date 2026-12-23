@@ -1,16 +1,28 @@
 # Listing Reel Maker
 
-Turns a home's listing photos into a walkthrough video with camera movement and music. It runs in the visitor's browser: no server, no account, no cost.
+Turns a home's listing photos into a vertical walkthrough video with real AI video clips and music. Free to use, no card, no server.
 
 **Open it:** https://zuryab01-cpu.github.io/listing-reel-maker/
 
-1. Photos come from the visitor's files, or from an address looked up with the visitor's own free Apify token.
-2. TinyCLIP recognizes each room, then the page picks the best shots and sorts them.
-3. Depth Anything V2 Small measures depth, so the camera can move through each photo.
-4. The browser renders the shots, adds text and music, and saves an MP4.
+## How it works
 
-`music/` holds original tracks made with `music.py`, free to use in videos made here.
+1. Paste an address or Zillow link (uses your own free Apify token), choose photos, or try the sample home.
+2. It recognises each room, picks the best photos and puts them in walkthrough order.
+3. The best rooms become AI video clips. This runs on free public Hugging Face computers with the LTX-2.5 model, and uses each visitor's own free daily allowance. Up to three rooms share one run, side by side, and are cut apart afterwards.
+4. Any shot without an AI clip gets camera movement made in the browser from a depth map.
+5. Everything is joined with music and saved as an MP4 on your device.
 
-Credits: TinyCLIP (MIT), Depth Anything V2 Small (Apache 2.0), ONNX Runtime Web (MIT), Mediabunny and its AAC encoder (MPL 2.0).
+Listings are kept in your browser, so you can come back the next day and add more AI clips.
+
+## Files
+
+- `app.js` the page, `engine.js` drawing, `worker.js` room recognition and depth, `ai.js` AI clips and sign-in, `save.js` saved listings
+- `ai.json` the list of free AI computers to try, in order. Edit this if one disappears.
+- `oauth.json` describes this site to Hugging Face for the optional sign-in
+- `music.py` made the three music tracks
+
+## Credits
+
+LTX-2.5 by Lightricks (LTX-2.x Community License, free for businesses under $10M a year), hosted on Hugging Face Spaces by Upsampler, AlexCdDg and ukrulesok. Depth Anything V2 Small (Apache-2.0), TinyCLIP (MIT), ONNX Runtime Web (MIT), Mediabunny (MPL-2.0). Photo enlarging follows AMD FidelityFX Super Resolution 1.0 (MIT). Sample photos are CC0, from Unsplash photographers via Wikimedia Commons.
 
 Use only photos you have permission to use. Listing photos usually belong to the photographer or brokerage.
