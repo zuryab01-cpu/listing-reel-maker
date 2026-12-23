@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Listing Reel Maker: free home tour videos from listing photos</title>
-<meta name="description" content="Turn a home's listing photos into a vertical walkthrough video, with real AI video clips and music. Free, no card.">
+<meta name="description" content="Turn a home's listing photos into a vertical walkthrough video, filmed in 3D, with music. Free, no card, no limit.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23141414'/><path d='M12 9.5v13l11-6.5z' fill='%23d7f64a'/></svg>">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap">
@@ -108,7 +108,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
 
 <main id="start">
   <h1>Turn listing photos into a walkthrough video</h1>
-  <p>Add a home’s photos. It sorts the rooms, turns the best ones into real AI video, adds music and gives you a vertical reel to post. Free, no card.</p>
+  <p>Add a home’s photos. It sorts the rooms, rebuilds each one in 3D, walks a camera through it and adds music. You get a vertical reel to post. Free, no card, no limit.</p>
   <div class="panel">
     <form id="find">
       <label for="q">Property address or Zillow link</label>
@@ -127,7 +127,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
     <div class="links"><button class="btn sm" id="sample" type="button">Try it with a sample home</button></div>
   </div>
   <section id="saved" hidden><h2>Your listings</h2><div id="savedlist"></div></section>
-  <p class="foot">Only the photos you turn into AI clips leave your device: they go to a free Hugging Face computer that makes the clip. Everything else happens in this browser. Use photos you have permission to use; listing photos usually belong to the photographer or brokerage.</p>
+  <p class="foot">Only the photos you turn into AI clips leave your device: they go to a free Hugging Face computer that makes the clip. Everything else, the 3D included, happens in this browser. Use photos you have permission to use; listing photos usually belong to the photographer or brokerage.</p>
 </main>
 
 <main id="edit" hidden>
@@ -138,7 +138,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
       <label class="btn sm">Add photos<input type="file" id="more" accept="image/*" multiple hidden></label></div>
     <div id="one" class="panel" hidden>
       <label>Room<select id="room"></select></label>
-      <label>Camera<select id="move"><option value="auto">Automatic</option><option value="push">Walk forward</option><option value="right">Turn right</option><option value="left">Turn left</option><option value="rise">Rise up</option><option value="pull">Step back</option></select></label>
+      <label>Camera<select id="move"><option value="auto">Automatic</option><option value="push">Walk forward</option><option value="right">Slide right</option><option value="left">Slide left</option><option value="rise">Rise up</option><option value="pull">Step back</option></select></label>
       <label>Slide the view left or right<input type="range" id="nudge" min="-100" max="100" value="0"></label>
       <div class="row"><button class="btn sm" id="prev">Earlier</button><button class="btn sm" id="next">Later</button><button class="btn sm" id="tog">Remove</button></div>
       <div id="clipbox"><p class="small mute" id="cliptext"></p><button class="btn sm main" id="ai1">Make AI clip</button><button class="btn sm" id="useclip" hidden>Use the AI clip anyway</button><button class="btn sm" id="usephoto" hidden>Use the photo instead</button><label class="btn sm" id="cliplab"><span>Add my own clip</span><input type="file" id="clip" accept="video/mp4,video/quicktime,video/webm" hidden></label><button class="btn sm" id="prompt">Copy AI prompt</button><button class="btn sm" id="savep">Save this photo</button></div>
@@ -151,7 +151,7 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
       <div class="play" id="play"><button id="pp" aria-label="Play preview"><svg viewBox="0 0 18 18"><path id="pi" d="M4 2v14l12-7z"/></svg></button><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Position"><output id="time">0:00</output></div></div>
     <div id="work" class="panel" role="status" hidden><p id="wtext" style="margin-bottom:8px;font-weight:700"></p><div class="meter"><b id="wbar"></b></div><div class="row"><button class="btn sm" id="skip" hidden>Finish without more AI</button><button class="btn sm" id="cancel">Cancel</button></div></div>
     <fieldset class="panel" id="aibox"><legend>How the shots move</legend>
-      <div class="seg"><label><input type="radio" name="ai" value="1" checked>AI video</label><label><input type="radio" name="ai" value="0">Photo movement</label></div>
+      <div class="seg"><label><input type="radio" name="ai" value="0" checked>3D camera</label><label><input type="radio" name="ai" value="1">AI clips (beta)</label></div>
       <p class="small mute" id="ainote"></p>
       <label class="check" id="onlylab" hidden><input type="checkbox" id="only">Use only the AI shots</label>
       <button class="btn sm" id="signin">Get more free clips</button>
@@ -185,6 +185,6 @@ legend{float:left;width:100%;font-weight:800;font-size:15px;padding:0}
     </fieldset>
   </aside>
 </main>
-<script type="module" src="app.js?v=9"></script>
+<script type="module" src="app.js?v=10"></script>
 </body>
 </html>
