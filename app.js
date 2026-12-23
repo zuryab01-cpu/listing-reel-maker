@@ -1,7 +1,7 @@
-import { Engine, TRANSITION, seen } from './engine.js?v=11';
-import * as AI from './ai.js?v=11';
-import * as Save from './save.js?v=11';
-import { steady } from './steady.js?v=11';
+import { Engine, TRANSITION, seen } from './engine.js?v=12';
+import * as AI from './ai.js?v=12';
+import * as Save from './save.js?v=12';
+import { steady } from './steady.js?v=12';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -17,7 +17,7 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js?v=11', { type: 'module' });
+    worker = new Worker('worker.js?v=12', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
@@ -200,7 +200,7 @@ async function crispen() {
   for (let p; mine === batch && !photos.some(flatNow) && (p = photos.filter(dull).sort((a, b) => b.star - a.star)[0]);) {
     status(); const [from, to] = seen(p, asp()), t = performance.now();
     try { const c = await ask('crisp', { blob: p.blob, from, to }); p.crisp = c.none ? false : { ...c, want: [from, to] }; } catch (e) { console.warn('not sharpened', e); p.crisp = false; }
-    if (p.crisp && performance.now() - t > 25000) tooSlow = true;
+    if (p.crisp && performance.now() - t > 15000) tooSlow = true;
     if (tl.shots.some(s => s.photo === p && pos >= s.start - TRANSITION && pos < s.start + s.dur) && !playing) draw();
   }
   polish = false; status(); if (mine !== batch) deepen();
@@ -326,6 +326,8 @@ async function barsHeld(blob, n, across) {
 
 let stopAI = null, share = true;
 const aiOn = () => document.querySelector('[name=ai]:checked').value === '1';
+/** "3D camera" sets AI clips aside without losing them; "AI clips" brings them back. */
+function useMode() { for (const p of photos) if (!aiOn() && p.clip?.ai) { p.clip.close(); p.spare = p.clip; p.clip = null; } else if (aiOn() && !p.clip && p.spare && !p.spare.off) { p.clip = p.spare; p.spare = null; } }
 const clock = t => { const d = new Date(t), h = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? h : h + ' tomorrow'; };
 /** Turn photos into AI clips, best rooms first, until they're done or today's free time is gone. Returns a sentence about what happened. */
 async function makeClips(list, prog, seed = 7) {
@@ -374,11 +376,12 @@ let saveT; const saveSoon = () => { clearTimeout(saveT); if (photos.length) save
 async function save() {
   clearTimeout(saveT); if (!photos.length || sorted < sorting) return; project ??= crypto.randomUUID();
   const id = project, pack = c => c && { blob: c.blob, crop: c.crop, ai: !!c.ai, off: !!c.off, true: c.true }, name = txt('t-addr') || 'Listing from ' + new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
-  try { await Save.put({ id, name, updated: Date.now(), manual, fields: Object.fromEntries(KEPT.map(k => [k, $(k).value])), photos: photos.map(({ id, blob, idx, on, room, move, nudge, star, emb, score, clip, spare }) => ({ id, blob, idx, on, room, move, nudge, star, emb, score, clip: pack(clip), spare: pack(spare) })) }); } catch (e) { console.warn('not saved', e); }
+  try { await Save.put({ id, name, updated: Date.now(), manual, fields: { ...Object.fromEntries(KEPT.map(k => [k, $(k).value])), mode: aiOn() ? '1' : '0' }, photos: photos.map(({ id, blob, idx, on, room, move, nudge, star, emb, score, clip, spare }) => ({ id, blob, idx, on, room, move, nudge, star, emb, score, clip: pack(clip), spare: pack(spare) })) }); } catch (e) { console.warn('not saved', e); }
 }
 async function openSaved(id) {
   const s = await Save.get(id); if (!s) return; for (const k of KEPT) if (s.fields[k] != null) $(k).value = s.fields[k];
-  project = s.id; manual = true; await addPhotos(s.photos.map(p => p.blob), s.photos); manual = s.manual;
+  document.querySelector(`[name=ai][value="${s.fields.mode ?? 0}"]`).checked = true;
+  project = s.id; manual = true; await addPhotos(s.photos.map(p => p.blob), s.photos); manual = s.manual; if (!s.fields.mode) { useMode(); layout(); } // listings saved before the 3D camera
 }
 async function showSaved() {
   const l = await Save.all(); $('saved').hidden = !l.length;
@@ -505,7 +508,7 @@ $('ai1').onclick = async () => {
   exporting = false; $('work').hidden = true; $('make').hidden = $('aibox').hidden = false; if (p.clip === old && !abort) fail(why || (p.spare ? '' : $('ainote').textContent)); pos = (tl.shots.find(s => s.photo === p)?.start ?? 0) + .5; layout();
 };
 $('nudge').oninput = e => { sel.nudge = e.target.value / 100; if (Math.abs(sel.nudge) < .06) sel.nudge = 0; draw(); saveSoon(); };
-document.querySelectorAll('[name=ai]').forEach(r => { r.onchange = () => { store.set('ai', r.value); showAI(); }; });
+document.querySelectorAll('[name=ai]').forEach(r => { r.onchange = () => { store.set('ai', r.value); useMode(); photos.length ? layout() : showAI(); }; });
 $('only').onchange = layout; $('t-ai').onchange = () => { engine && (engine.textKey = null); draw(); };
 $('skip').onclick = () => stopAI?.abort();
 $('short').onclick = () => { backToEdit(); $('only').checked = true; layout(); make(); };
