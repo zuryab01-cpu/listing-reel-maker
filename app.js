@@ -1,7 +1,7 @@
-import { Engine, TRANSITION } from './engine.js?v=7';
-import * as AI from './ai.js?v=7';
-import * as Save from './save.js?v=7';
-import { steady } from './steady.js?v=7';
+import { Engine, TRANSITION } from './engine.js?v=8';
+import * as AI from './ai.js?v=8';
+import * as Save from './save.js?v=8';
+import { steady } from './steady.js?v=8';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -17,7 +17,7 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js?v=7', { type: 'module' });
+    worker = new Worker('worker.js?v=8', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);

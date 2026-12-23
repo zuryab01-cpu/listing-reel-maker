@@ -1,4 +1,4 @@
-import { lens } from './steady.js?v=7';
+import { lens } from './steady.js?v=8';
 // WebGL2 renderer: moves a virtual camera through each photo using its depth map, and draws AI clips.
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;
@@ -103,14 +103,14 @@ export function camera(move, u, a, asp, focus, k, nudge = 0) {
   const slack = h => Math.max(0, a / 2 - h * asp), rest = { v: [0, 0], c: [0, 0], cz: 0, yaw: 0, fo };
   if (move === 'left' || move === 'right') { // stand still and turn your head: no stretching, true perspective
     const t = turn(a, asp, H, fo, .16 * k), s = move === 'right' ? 1 : -1;
-    if (t.y > .05) return { ...rest, h: t.h, yaw: lerp(-t.y, t.y, e) * s, cz: lerp(0, .06, e) * k };
+    if (t.y > .05) return { ...rest, h: t.h, yaw: lerp(-t.y, t.y, e) * s, cz: lerp(0, .03, e) * k };
   }
   if (move === 'rise') {
     const h = H * .90, c = Math.min(.03, .5 - h) * k;
-    return { ...rest, v: [aim(focus, nudge, slack(h)), 0], h, c: [0, lerp(-c, c, e)], cz: lerp(0, .15, e) * k };
+    return { ...rest, v: [aim(focus, nudge, slack(h)), 0], h, c: [0, lerp(-c, c, e) * .6], cz: lerp(0, .07, e) * k };
   }
-  if (move === 'pull') return { ...rest, v: [aim(focus, nudge, slack(H)), 0], h: lerp(H * .86, H * .98, e), cz: lerp(.18, .02, e) * k };
-  return { ...rest, v: [aim(focus, nudge, slack(H * .99)), 0], h: lerp(H * .99, H * .92, e), cz: lerp(0, .20, e) * k };
+  if (move === 'pull') return { ...rest, v: [aim(focus, nudge, slack(H)), 0], h: lerp(H * .84, H * .98, e), cz: lerp(.09, .01, e) * k };
+  return { ...rest, v: [aim(focus, nudge, slack(H * .99)), 0], h: lerp(H * .99, H * .86, e), cz: lerp(0, .08, e) * k };
 }
 
 export class Engine {
