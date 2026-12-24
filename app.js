@@ -1,7 +1,7 @@
-import { Engine, TRANSITION, seen } from './engine.js?v=13';
-import * as AI from './ai.js?v=13';
-import * as Save from './save.js?v=13';
-import { steady } from './steady.js?v=13';
+import { Engine, TRANSITION, seen } from './engine.js?v=14';
+import * as AI from './ai.js?v=14';
+import * as Save from './save.js?v=14';
+import { steady } from './steady.js?v=14';
 const $ = id => document.getElementById(id);
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
@@ -17,7 +17,7 @@ let project = null, photos = [], sel = null, manual = false, tl = { shots: [], t
 let worker, seq = 0; const waits = new Map(), dl = {};
 function ask(type, d) {
   if (!worker) {
-    worker = new Worker('worker.js?v=13', { type: 'module' });
+    worker = new Worker('worker.js?v=14', { type: 'module' });
     worker.onmessage = ({ data }) => {
       if (data.progress) { dl[data.progress] = data.value; status(); return; }
       const w = waits.get(data.id); waits.delete(data.id); data.error ? w[1](new Error(data.error)) : w[0](data.ok);
@@ -43,11 +43,15 @@ function status() {
   $('status').hidden = !t; $('stext').textContent = t; $('sbar').style.width = v * 100 + '%';
 }
 function grade(px) {
-  const n = px.length / 4, l = new Float32Array(n), s = [0, 0, 0];
-  for (let i = 0; i < n; i++) { const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2]; l[i] = (.2126 * r + .7152 * g + .0722 * b) / 255; s[0] += r; s[1] += g; s[2] += b; }
-  const mean = l.reduce((a, b) => a + b, 0) / n, o = l.sort(), avg = (s[0] + s[1] + s[2]) / 3 || 1;
-  const lo = clamp(o[Math.floor(n * .005)] * .85, 0, .07), hi = clamp(o[Math.floor(n * .995)], .8, 1);
-  return { lo, hi, gamma: clamp(Math.log(.54) / Math.log(clamp((mean - lo) / (hi - lo), .05, .95)), .82, 1.06), wb: s.map(x => clamp(1 + (avg / (x || 1) - 1) * .45, .94, 1.06)), gain: [1, 1, 1] };
+  const n = px.length / 4, l = new Float32Array(n), w = [0, 0, 0]; let sum = 0, all = 0;
+  for (let i = 0; i < n; i++) all += l[i] = (.2126 * px[i * 4] + .7152 * px[i * 4 + 1] + .0722 * px[i * 4 + 2]) / 255;
+  const mean = all / n, o = l.slice().sort(), at = q => o[Math.floor(n * q)], lo = clamp(at(.005) * .85, 0, .07), hi = clamp(at(.995), .8, 1), bright = Math.max(.5, at(.65));
+  for (let i = 0; i < n; i++) { // white balance by the parts that should be white (ceiling, trim, cabinets), so beige walls don't turn everything blue
+    const c = [px[i * 4], px[i * 4 + 1], px[i * 4 + 2]], top = Math.max(...c), s = 1 - Math.min(...c) / top; if (l[i] < bright || top > 250 || s > .3) continue;
+    const k = Math.exp(-((s / .07) ** 2)) + .002; sum += k; for (let j = 0; j < 3; j++) w[j] += k * c[j];
+  }
+  const avg = (w[0] + w[1] + w[2]) / 3, wb = sum > n * .0005 ? w.map(x => clamp(1 + (avg / x - 1) * .7, .94, 1.06)) : [1, 1, 1];
+  return { lo, hi, gamma: clamp(Math.log(.54) / Math.log(clamp((mean - lo) / (hi - lo), .05, .95)), .82, 1.06), wb, gain: [1, 1, 1] };
 }
 async function addPhotos(blobs, saved) {
   const mine = batch, fresh = []; let bad = 0;
