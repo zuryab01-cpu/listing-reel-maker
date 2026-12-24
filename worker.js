@@ -1,6 +1,6 @@
 // Runs the AI models on the visitor's own device: room recognition (TinyCLIP), depth (Depth Anything V2 Small, Apache 2.0),
 // filling in what objects hide (MI-GAN, MIT) and making small photos crisp (Real-ESRGAN general x4v3, BSD-3).
-import { build } from './scene.js?v=13';
+import { build } from './scene.js?v=14';
 const ORT = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const BYTES = { vision: 8957217, depth: 27258801, deptha: 27404416, fill: 14067796, crisp: 2395909, crisph: 2392699 }, PART = 3200000, ON_CARD = new Set(['deptha', 'fill', 'crisp', 'crisph']);
 let ort, gpu = null, half = false, rooms;
@@ -71,15 +71,15 @@ async function depth(bmp) {
   }
 }
 
-/** Paint what the near objects were hiding, tile by tile, then drop it into the scene. */
+/** Paint what the near objects were hiding, tile by tile, then drop it into the scene. The objects themselves are blanked out first, so only what is behind them guides the painter. */
 async function paint(s, px) {
   const S = 512, k = Math.min(1, Math.max(S / Math.min(s.W, s.H), .75)), w = Math.max(S, Math.round(s.W * k)), h = Math.max(S, Math.round(s.H * k)), net = await session('fill');
-  const small = draw(await createImageBitmap(new ImageData(new Uint8ClampedArray(px), s.W, s.H)), w, h).px, hole = new Uint8Array(w * h), sum = new Float32Array(w * h * 3), wt = new Float32Array(w * h);
-  for (let y = 0; y < s.H; y++) for (let x = 0; x < s.W; x++) if (s.need[y * s.W + x]) { const u = Math.min(w - 1, Math.floor(x * w / s.W)), v = Math.min(h - 1, Math.floor(y * h / s.H)); hole[v * w + u] = 1; }
+  const small = draw(await createImageBitmap(new ImageData(new Uint8ClampedArray(px), s.W, s.H)), w, h).px, hole = new Uint8Array(w * h), out = new Uint8Array(w * h), sum = new Float32Array(w * h * 3), wt = new Float32Array(w * h);
+  for (let y = 0; y < s.H; y++) for (let x = 0; x < s.W; x++) { const i = y * s.W + x; if (!s.need[i] && !s.veil[i]) continue; const j = Math.min(h - 1, Math.floor(y * h / s.H)) * w + Math.min(w - 1, Math.floor(x * w / s.W)); hole[j] = 1; if (s.need[i]) out[j] = 1; }
   const spots = n => { const c = Math.max(1, Math.ceil((n - 192) / (S - 192))); return [...Array(c).keys()].map(i => c > 1 ? Math.round(i * (n - S) / (c - 1)) : 0); };
   for (const y0 of spots(h)) for (const x0 of spots(w)) {
     const f = new Float32Array(4 * S * S); let any = 0;
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y0 + y) * w + x0 + x, o = y * S + x, m = hole[i]; any += m; f[o] = m ? -.5 : .5; if (!m) for (let c = 0; c < 3; c++) f[(c + 1) * S * S + o] = small[i * 4 + c] / 127.5 - 1; }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) { const i = (y0 + y) * w + x0 + x, o = y * S + x, m = hole[i]; any += out[i]; f[o] = m ? -.5 : .5; if (!m) for (let c = 0; c < 3; c++) f[(c + 1) * S * S + o] = small[i * 4 + c] / 127.5 - 1; }
     if (!any) continue;
     const y = (await net.run({ x: new ort.Tensor('float32', f, [1, 4, S, S]) })).y.data;
     for (let v = 0; v < S; v++) for (let u = 0; u < S; u++) { const i = (y0 + v) * w + x0 + u; if (!hole[i]) continue; const g = Math.min(u + 1, S - u) * Math.min(v + 1, S - v), o = v * S + u; wt[i] += g; for (let c = 0; c < 3; c++) sum[i * 3 + c] += g * y[c * S * S + o]; }
@@ -100,7 +100,7 @@ async function scene({ blob }) {
   const { px } = draw(bmp, W, H), d = await depth(bmp); bmp.close();
   const s = build(px, W, H, d.d, d.w, d.h, { wide: gpu });
   if (gpu) try { await paint(s, px); } catch (e) { console.warn('kept the simple fill', e); }
-  const { need, fill, low, ...rest } = s, [a, b] = await Promise.all([pack(fill, W, H), pack(low, W, H)]);
+  const { need, veil, fill, low, ...rest } = s, [a, b] = await Promise.all([pack(fill, W, H), pack(low, W, H)]);
   return { ...rest, fill: a, low: b };
 }
 

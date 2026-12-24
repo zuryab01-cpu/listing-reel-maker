@@ -1,4 +1,4 @@
-import { lens } from './steady.js?v=13';
+import { lens } from './steady.js?v=14';
 // WebGL2 renderer: moves a real camera path through the 3D set made from each photo, and draws AI clips.
 const VS = `#version 300 es
 in vec2 p; out vec2 uv; void main(){ uv = p*.5+.5; gl_Position = vec4(p,0.,1.); }`;

@@ -1,10 +1,11 @@
 // Turns one photo and its depth map into a small 3D set the camera can really move through.
 // Three layers: 0 = everything, with hidden parts filled in; 1 = surfaces that hide something; 2 = object edges, cut out softly.
 const CELL = 4;
-export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, wide = false } = {}) { // wide: clear a wider rim, worth it when an AI model repaints it
+export function build(px, W, H, d, dw, dh, { far, reach = .45, tau = .07, wide = false } = {}) { // wide: clear a wider rim, worth it when an AI model repaints it
   const N = W * H, sorted = Float32Array.from(d).sort(), lo = sorted[Math.floor(d.length * .004)], hi = sorted[Math.floor(d.length * .996)] - lo || 1;
   const n = new Float32Array(d.length); for (let i = 0; i < n.length; i++) n[i] = Math.min(1.04, Math.max(-.01, (d[i] - lo) / hi));
-  const D = grow(calm(calm(n, dw, dh), dw, dh), dw, dh, W, H), r = Math.max(3, Math.round(3.1 * Math.max(W / dw, H / dh))), T = tau * .62, half = tau / 2, m = 4 * CELL, z = v => far + (1 - far) * v;
+  const still = calm(calm(n, dw, dh), dw, dh), D = grow(still, dw, dh, W, H); far ??= farthest(still, dw, dh);
+  const r = Math.max(3, Math.round(3.1 * Math.max(W / dw, H / dh))), T = tau * .62, half = tau / 2, m = 4 * CELL, z = v => far + (1 - far) * v;
   let mx, mn, top, bot; const spread = () => { mx = slide(D, W, H, r, 1); mn = slide(D, W, H, r, 0); top = slide(mn, W, H, r, 1); };
   spread(); if (rods(D, top, px, W, H, T)) spread(); bot = slide(mx, W, H, r, 0);
 
@@ -60,11 +61,11 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
   };
 
   // Near side of every edge, carried a little past it. Thin things become flat so rods stay straight.
-  const F = D.slice(), fs = new Int32Array(N).fill(-1), V = D.slice(), seeds = [];
+  const F = D.slice(), fs = new Int32Array(N).fill(-1), V = D.slice(), seeds = [], flatThin = new Uint8Array(N);
   for (const c of parts(thin, W, H)) {
     if (c.length < 24) continue; const p = plane(c, W, i => D[i], i => t[i] > .6 ? t[i] : 0); if (!p) continue;
     let e = 0, k = 0; for (const i of c) if (t[i] > .8) { e += (p(i) - D[i]) ** 2; k++; }
-    if (k && Math.sqrt(e / k) < .06) for (const i of c) { V[i] = p(i); fs[i] = i; }
+    if (k && Math.sqrt(e / k) < .06) for (const i of c) { V[i] = p(i); fs[i] = i; flatThin[i] = 1; }
   }
   for (let i = 0; i < N; i++) if (E[i] && t[i] > .85) fs[i] = i;
   { const inner = [], g = new Int32Array(N).fill(-1); for (let i = 0; i < N; i++) if (fs[i] === i) { inner.push(i); g[i] = i; } // the object's own surface just inside the edge
@@ -93,6 +94,8 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
   const rim2 = slide(wire, W, H, 5, 1); for (let i = 0; i < N; i++) if (rim2[i]) under[i] = need[i] = 1; // rods leave a faint outline otherwise
   for (let i = 0; i < N; i++) { if (need[i] && !back[i] && !(E[i] && O[i] - B[i] < half)) need[i] = 0; if (under[i] && !E[i]) under[i] = 0; }
   const fill = mirror(need, B, i => src[i] >= 0 ? src[i] : os[i], 1), low = mirror(under, O, i => os[i], 0);
+  // The object in front of each hidden part. The AI painter must not see it, or it would paint more of that object instead of what is behind.
+  const veil = new Uint8Array(N); if (wide) { const v = new Int32Array(N).fill(-1), seeds = []; for (let i = 0; i < N; i++) if (need[i]) seeds.push(i); nearest(v, seeds, (j, s) => !need[j] && D[j] - B[s] > half, H * .09, 1); for (let i = 0; i < N; i++) if (v[i] >= 0 && !need[i]) veil[i] = 1; }
   /** Reflect a surface across the edge that hides it. Marks pixels whose surface is itself partly hidden, which the AI fill would get wrong. */
   function mirror(on, L, first, mark) {
     const from = new Int32Array(N).fill(-1), start = [], out = new Uint8ClampedArray(px); for (let i = 3; i < N * 4; i += 4) out[i] = 0;
@@ -126,7 +129,19 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
     const c = y * gw + x; if (solid[c] === 2 && fade[c] + fade[c + 1] + fade[c + gw] + fade[c + gw + 1] === 4 || !(reachy[c] || reachy[c + 1] || reachy[c + gw] || reachy[c + gw + 1])) continue;
     cell(x, y, i => { if (!E[i] && F[i] - D[i] < .06) { A[i] = 1; F[i] = D[i]; near[i] = 1; } });
   }
-  G.push(sample(F)); for (let k = 0; k < lift.length; k++) if (lift[k]) { const i = at(k % gw, Math.floor(k / gw)); if (!near[i] || F[i] === D[i]) G[2][k] += lift[k]; }
+  // Right at its edge the depth of an object already dips towards what is behind. Continue the object's own surface out to the edge instead, or straight lines there would bend.
+  const front = sample(F), own = new Uint8Array(N), S = Math.round(2.2 * r) + 4; for (let i = 0; i < N; i++) if (flatThin[i] || (!E[i] && F[i] === D[i] && (!near[i] || A[i] === 1))) own[i] = 1;
+  for (let y = 0, k = 0; y < gh; y++) for (let x = 0; x < gw; x++, k++) {
+    const i = at(x, y); if (!near[i] || own[i]) continue; const px0 = i % W, py0 = (i - px0) / W, v0 = F[i], q = []; let n = 0, mx = 0, my = 0, mv = 0, lo = 9, hi = -9;
+    for (let v = Math.max(0, py0 - S); v <= Math.min(H - 1, py0 + S); v += 2) for (let u = Math.max(0, px0 - S); u <= Math.min(W - 1, px0 + S); u += 2) {
+      const j = v * W + u, e = V[j]; if (!own[j] || Math.abs(e - v0) > .1) continue;
+      const dx = u - px0, dy = v - py0, g = Math.exp(-(dx * dx + dy * dy) / (S * S * .45)); n += g; mx += g * dx; my += g * dy; mv += g * e; if (e < lo) lo = e; if (e > hi) hi = e; q.push(dx, dy, e, g);
+    }
+    if (q.length < 32) continue; mx /= n; my /= n; mv /= n; let xx = n * 9, yy = n * 9, xy = 0, xv = 0, yv = 0;
+    for (let c = 0; c < q.length; c += 4) { const a = q[c] - mx, b = q[c + 1] - my, e = q[c + 2] - mv, g = q[c + 3]; xx += g * a * a; yy += g * b * b; xy += g * a * b; xv += g * a * e; yv += g * b * e; }
+    const det = xx * yy - xy * xy, pad = Math.max(.01, (hi - lo) * .5); front[k] = z(Math.min(hi + pad, Math.max(lo - pad, mv - mx * (xv * yy - yv * xy) / det - my * (yv * xx - xv * xy) / det)));
+  }
+  G.push(front); for (let k = 0; k < lift.length; k++) if (lift[k]) { const i = at(k % gw, Math.floor(k / gw)); if (!near[i] || F[i] === D[i]) G[2][k] += lift[k]; }
   for (let y = 0; y < gh - 1; y++) for (let x = 0; x < gw - 1; x++) { let a = 0; cell(x, y, i => { if (near[i] && A[i] > .01) a = 1; }); if (a) two.push(y * gw + x); }
   two.sort((a, b) => G[2][a] - G[2][b]);
   const quads = new Uint32Array(two.length * 6); two.forEach((c, k) => quads.set([c, c + 1, c + gw, c + gw, c + 1, c + gw + 1], k * 6));
@@ -134,7 +149,7 @@ export function build(px, W, H, d, dw, dh, { far = .22, reach = .45, tau = .07, 
   // Where the room is deepest: the camera walks towards it.
   let fx = 0, fs_ = 0; for (let y = Math.floor(gh * .3); y < gh * .75; y++) for (let x = 0; x < gw; x++) { const q = Math.max(0, 1 - (G[1][y * gw + x] - far) / k1) ** 12; fx += q * x; fs_ += q; }
   const z2 = G.map((g, l) => { const o = new Float32Array(g.length * 2); for (let i = 0; i < g.length; i++) { o[i * 2] = g[i]; o[i * 2 + 1] = l === 1 ? fade[i] : 1; } return o; });
-  return { W, H, gw, gh, cell: CELL, z: z2, index: [new Uint32Array(one), quads], alpha, fill, low, need, focus: fs_ ? (fx / fs_ / (gw - 1) - .5) * W / H : 0 };
+  return { W, H, gw, gh, far, cell: CELL, z: z2, index: [new Uint32Array(one), quads], alpha, fill, low, need, veil, focus: fs_ ? (fx / fs_ / (gw - 1) - .5) * W / H : 0 };
 }
 /** Small steps are not cut out: the surface bends there. Carry the front surface a little past its outline and spread the bend behind it, or the outline would zigzag. */
 function ease(D, E, gw, gh, at, k1) {
@@ -153,6 +168,22 @@ function ease(D, E, gw, gh, at, k1) {
   return a.map((v, k) => shut[k] ? 0 : (v - g[k]) * k1);
 }
 const ss = (a, b, x) => { x = Math.min(1, Math.max(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); };
+/** How deep is this room really? The depth model gives near and far only up to an unknown offset, but every level surface (floor, ceiling, counter) must vanish at eye level,
+ *  halfway up a straight photo. Each such spot votes for the offset that makes it so. Returns how near the farthest point is, compared with the nearest: a close-up scores high, a long room low. */
+function farthest(n, w, h) {
+  const s = 6, bins = new Float32Array(220), at = (x, y) => { let v = 0; for (let b = -2; b <= 2; b += 2) for (let a = -2; a <= 2; a += 2) v += n[(y + b) * w + x + a]; return v / 9; }; let votes = 0, seen = 0;
+  for (let y = s + 2; y < h - s - 2; y += 2) {
+    const e = y + .5 - h / 2; if (Math.abs(e) < .06 * h) continue;
+    for (let x = s + 2; x < w - s - 2; x += 2) {
+      seen++; const c = at(x, y), u = at(x, y - s), d = at(x, y + s), gy = (d - u) / (2 * s), g = Math.abs(gy); if (g * h < .12 || gy * e < 0 || Math.abs(d - 2 * c + u) / s > .25 * g + 2e-4) continue;
+      const l = at(x - s, y), r = at(x + s, y); if (Math.abs(r - l) / (2 * s) > .35 * g || Math.abs(r - 2 * c + l) / s > .25 * g + 2e-4) continue;
+      const k = Math.round((gy * e - c + .4) * 50); if (k >= 0 && k < bins.length) { bins[k]++; votes++; }
+    }
+  }
+  if (votes < .012 * seen) return .36; // no floor or ceiling in view: most likely a close-up
+  let best = 0, top = 0; for (let k = 0; k < bins.length; k++) { let v = 0; for (let j = -7; j <= 7; j++) v += (bins[k + j] || 0) * Math.exp(-j * j / 12.5); if (v > top) { top = v; best = k; } }
+  const q = Math.max(0, best / 50 - .4); return Math.min(.7, Math.max(.2, q / (1 + q)));
+}
 /** Connected pieces of a mask. */
 function parts(m, W, H) {
   const seen = new Uint8Array(m.length), out = [];
@@ -178,7 +209,7 @@ function relax(f, W, H, on, lim, n) {
     f[i] = s / w;
   }
 }
-/** Lamp rods, balusters and table legs: the depth model loses them where they meet a surface. Find each thin upright line, follow it in the photo and give it one depth from end to end. */
+/** Lamp rods, balusters and table legs: the depth model loses them where they meet a surface. Find each thin upright line, follow it in the photo until it runs into another object, and give it one depth from end to end. */
 function rods(D, top, px, W, H, T) {
   const u = W / 1536, m = new Uint8Array(D.length); let found = 0; for (let i = 0; i < m.length; i++) if (D[i] - top[i] > T) m[i] = 1;
   const far = (i, r, g, b) => Math.abs(px[i * 4] - r) + Math.abs(px[i * 4 + 1] - g) + Math.abs(px[i * 4 + 2] - b), mid = a => a.sort((x, y) => x - y)[a.length >> 1];
@@ -198,7 +229,8 @@ function rods(D, top, px, W, H, T) {
       let k = 0, my = 0, mx = 0, yy = 0, xy = 0; for (const [y, x] of L) { k++; my += y; mx += x; } my /= k; mx /= k; for (const [y, x] of L) { yy += (y - my) ** 2; xy += (y - my) * (x - mx); } b = xy / yy; a = mx - b * my; if (!pass) L = P.filter(([y, x]) => Math.abs(a + b * y - x) < 5); if (L.length < n * .6) { b = 9; break; } }
     if (Math.abs(b) > .4) continue;
     const depth = mid([...v].slice(Math.floor(n * .55))), same = y => { const x = Math.round(a + b * y); if (x < 6 || x > W - 7) return false; const [k] = look(y, x); return Math.abs(k - x) < 5 && far(y * W + k, cr, cg, cb) < Math.max(36, con * .5); };
-    const walk = (y, d) => { let end = y, miss = 0; for (y += d; y >= 0 && y < H; y += d) if (same(y)) { end = y; miss = 0; } else if (++miss > 7) break; return end; };
+    const beside = y => { const x = Math.round(a + b * y), o = Math.min(H - 1, Math.max(0, y)) * W; return Math.min(D[o + Math.max(0, Math.min(W - 1, x - side))], D[o + Math.max(0, Math.min(W - 1, x + side))]); };
+    const walk = (y, d) => { let end = y, miss = 0; const q = Math.ceil(n * .25), here = mid([...(d < 0 ? v.slice(0, q) : v.slice(-q))]); for (y += d; y >= 0 && y < H; y += d) if (beside(y) > here - .03 && beside(y) - beside(y - 8 * d) > T) break; else if (same(y)) { end = y; miss = 0; } else if (++miss > 7) break; return end; };
     const ya = walk(y0, -1), yb = walk(y1, 1), hw = Math.max(3, Math.min(6, Math.round(wide / 2))), hold = y => { const e = D[Math.min(H - 1, Math.max(0, y)) * W + Math.round(a + b * y)]; return e > depth - .2 && e < depth + .45 ? e : depth; }, va = hold(ya - 7), vb = hold(yb + 7); // what it hangs from, what it holds
     for (let y = ya; y <= yb; y++) { const x = Math.round(a + b * y), v = va + (vb - va) * (y - ya) / (yb - ya || 1); for (let k = Math.max(0, x - hw); k <= Math.min(W - 1, x + hw); k++) if (D[y * W + k] < v || m[y * W + k]) D[y * W + k] = v; } found++;
   }
